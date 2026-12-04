@@ -19,7 +19,7 @@ flowchart TB
         DATA["Persistence: drift (SQLite) + path_provider"]
         MAP["Map: flutter_map + latlong2 + tile cache"]
         SENS["Sensors: noise_meter, geolocator, sensors_plus, battery_plus"]
-        VIEW["3D viewer: flutter_3d_controller"]
+        VIEW["3D viewer: chosen in milestone 4"]
         CAM["Photos: image_picker"]
     end
     subgraph Native["Android native (Kotlin)"]
@@ -60,7 +60,7 @@ Exact versions are pinned by `mobile/pubspec.lock`. Use the latest versions comp
 | Battery | `battery_plus` | Pause polling under 15% |
 | Permissions | `permission_handler` | Mic, location, camera, notifications |
 | Photos | `image_picker` | Reference photo capture (compressed) |
-| 3D viewer | `flutter_3d_controller` | Display `.glb` with orbit/zoom. Waypoints are drawn as an overlay or injected nodes |
+| 3D viewer | Chosen in milestone 4 (candidates: `flutter_3d_controller`, a native Filament/SceneView view, `flutter_scene`) | Must render a local `.glb` offline with orbit/zoom and build on Android. Waypoints are injected as nodes |
 | 3D capture | Kotlin + ARCore SDK (`com.google.ar:core`) via `MethodChannel` / `EventChannel` | No Flutter package does what the PRD needs |
 | Fonts | Inter and JetBrains Mono (SIL OFL) bundled as assets | Offline, no runtime font download |
 | Lints | `flutter_lints` | Already present |
