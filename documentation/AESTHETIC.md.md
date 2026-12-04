@@ -1,9 +1,9 @@
 # AESTHETICS.md — Dark Frutiger Aero ("Obsidian Aero")
 
 ## 1. Visual Direction & Philosophy
-This design language merges the tactile, optimistic depth of mid-2000s **Frutiger Aero** (Windows Vista/7 Aero Glass, early WMP skins, glossy 3D renders) with a high-contrast, nocturnal **Dark Obsidian & Crimson** palette. 
+This design language merges the tactile, optimistic depth of mid-2000s **Frutiger Aero** (translucent Aero glass, glossy gel controls, hardware media skins, and specular 3D depth) with a high-contrast, nocturnal **Dark Obsidian & Crimson** palette. 
 
-Instead of flat modern dark mode, surfaces are treated like **smoked obsidian glass**, **liquid mercury**, and **lacquered resin**. Every interactive component should feel physical, volumetric, and illuminated from within—pairing pitch-black specular reflections with razor-sharp light rims and vibrant emissive accents.
+Instead of flat modern dark mode, every surface is constructed natively in code (CSS, SVG, Canvas/WebGL) to look like **smoked obsidian glass**, **liquid mercury**, and **lacquered resin**. All visual assets, icons, and textures must be original or permissively licensed so the entire repository remains cleanly distributable under **Apache-2.0**.
 
 ---
 
@@ -14,7 +14,7 @@ Instead of flat modern dark mode, surfaces are treated like **smoked obsidian gl
 | **Main** | **Obsidian Void** | `#070709` | `rgb(7, 7, 9)` | Primary app canvas, deep background recesses, high-gloss black surfaces. |
 | **Secondary** | **Blood Lacquer** | `#5C0A14` | `rgb(92, 10, 20)` | Glass panel tints, active container fills, rich gradient undertones, card headers. |
 | **Accent** | **Crimson Pulse** | `#FF1E38` | `rgb(255, 30, 56)` | Primary CTAs, active tabs, focus rings, progress bars, notification badges. |
-| **Extra** | **Phosphor Emerald** | `#00F078` | `rgb(0, 240, 120)` | Secondary telemetry, success states, audio/status indicators, high-contrast data highlights (inspired by glowing visor/WMP LEDs). |
+| **Extra** | **Phosphor Emerald** | `#00F078` | `rgb(0, 240, 120)` | Secondary telemetry, success states, audio/status indicators, high-contrast LED highlights. |
 
 ### Supporting Neutrals & Glass Tints (Derived)
 * **Pure Specular White (`#FFFFFF` at 8%–45% opacity):** Strictly reserved for top-edge glass bevels, glossy half-moon reflections, and primary body text (`#F2F4F7`).
@@ -25,7 +25,7 @@ Instead of flat modern dark mode, surfaces are treated like **smoked obsidian gl
 
 ## 3. Materials, Reflections & Surface Shaders
 
-To capture authentic Frutiger Aero depth without sacrificing dark-mode readability, avoid flat fills. Every container uses a **3-layer glass stack**:
+To achieve authentic Frutiger Aero depth without external raster textures, every container uses a **3-layer procedural glass stack**:
 
 ### A. Smoked Aero Glass (Panels, Modals, Sidebars)
 * **Base Fill:** `linear-gradient(165deg, rgba(92, 10, 20, 0.35) 0%, rgba(7, 7, 9, 0.85) 100%)`
@@ -38,7 +38,7 @@ To capture authentic Frutiger Aero depth without sacrificing dark-mode readabili
 * **Inner Glow (Hover/Active):** `inset 0 0 12px rgba(255, 30, 56, 0.65)` paired with an outer bloom `0 0 16px rgba(255, 30, 56, 0.45)`.
 
 ### C. Liquid Chrome & Brushed Metal Frames (Widgets, Toolbars)
-* Inspired by classic Windows Media Player skins and desktop gadgets: use metallic silver-to-charcoal linear gradients (`#3A3F4B` → `#14161B` → `#2B303A`) for outer hardware-style bezels surrounding dark recessed LCD/OLED content screens.
+* Build hardware-style bezels using metallic silver-to-charcoal linear gradients (`#3A3F4B` → `#14161B` → `#2B303A`) surrounding recessed black LCD/OLED display panels.
 
 ---
 
@@ -47,26 +47,25 @@ To capture authentic Frutiger Aero depth without sacrificing dark-mode readabili
 Dark glossy UIs fail when text sits directly over high-contrast specular reflections. Enforce strict legibility boundaries:
 
 * **Font Pairing:**
-  * **UI & Headings:** *Segoe UI*, *Frutiger*, *Inter*, or *Exo 2* (clean humanist sans-serifs with crisp numerals).
-  * **Telemetry / Timers / Badges:** *JetBrains Mono* or *Eurostile* for media counters and status readouts.
+  * **UI & Headings:** *Inter*, *Plus Jakarta Sans*, or *Exo 2* (open-source humanist/geometric sans-serifs with crisp numerals).
+  * **Telemetry / Timers / Badges:** *JetBrains Mono* for media counters, coordinates, and status readouts.
 * **Text Protection:** Never place body text over an unblurred specular flare. Keep text inside the lower, darker 65% of glass cards or apply subtle dark text-shadows (`0 1px 3px rgba(0, 0, 0, 0.9)`).
 * **Contrast Floor:** Primary text (`#F2F4F7`) on `#070709` or `#5C0A14` must maintain at least a **7:1 contrast ratio**. Use **Crimson Pulse (`#FF1E38`)** for interactive links/icons and **Phosphor Emerald (`#00F078`)** for positive metrics so status states are immediately distinguishable at a glance.
 
 ---
 
-## 5. Integrating Frutiger Aero Archive Assets
+## 5. Original Asset & Iconography Guidelines (Apache-2.0 Safe)
 
-When pulling icons, wallpapers, and UI sprites from the **Frutiger Aero Archive**, adapt bright 2000s assets so they harmonize with the dark obsidian theme rather than looking pasted on:
+Do **not** include third-party archive icons, proprietary OS assets, or restricted wallpapers in the repository. All visual elements must be authored natively or sourced under compatible permissive licenses (Apache-2.0, MIT, CC0):
 
-1. **Skeuomorphic Icons (Vista/7 Era):**
-   * Keep the rich 3D glossy icons, glass folders, and orb buttons intact—their vibrant blues, oranges, and greens pop naturally against `#070709`.
-   * Add a subtle drop shadow (`drop-shadow(0 4px 8px rgba(0, 0, 0, 0.85))`) so icons feel anchored to the dark glass.
-   * For monochrome system icons, recolor to `#F2F4F7` with a faint `#FF1E38` or `#00F078` outer glow on hover.
-2. **Abstract 3D Renders & Wallpapers:**
-   * Use high-gloss black 3D cubes, dark liquid swirls, or bokeh light streaks as the root viewport background behind translucent Aero panels.
-   * If using a brighter classic Aero render (e.g., bright green/cyan swirls), apply `filter: brightness(0.45) contrast(1.25)` or tint it toward `#5C0A14` so foreground glass windows remain crisp.
-3. **Desktop Gadgets & Media Widgets:**
-   * Frame auxiliary widgets (clocks, system monitors, audio players) with dark metallic bezels, recessed black display screens, and glowing **Phosphor Emerald (`#00F078`)** or **Crimson Pulse (`#FF1E38`)** equalizer bars and LED indicators.
+1. **Custom Skeuomorphic SVG Icons:**
+   * Author icons as layered SVGs with `<linearGradient>` and `<radialGradient>` fills, inner specular highlights (`opacity="0.45"`), and crisp `1px` rim strokes.
+   * Build reusable orb containers (glossy obsidian or crimson spheres with a top crescent reflection) and place clean vector glyphs inside them to recreate classic mid-2000s tactile icons.
+   * Anchor all icons to dark glass panels using `filter: drop-shadow(0 4px 8px rgba(0, 0, 0, 0.85))`.
+2. **Procedural Backgrounds & Bokeh:**
+   * Generate ambient backgrounds using layered CSS radial gradients, subtle SVG wave/ribbon meshes, or lightweight Canvas/WebGL shaders (e.g., glossy dark 3D glass forms, drifting crimson/emerald light orbs, and soft bokeh).
+3. **Hardware-Style Widgets:**
+   * Construct auxiliary widgets (clocks, audio visualizers, system monitors) entirely with CSS metallic bezels, recessed `#070709` screens, and glowing **Phosphor Emerald (`#00F078`)** or **Crimson Pulse (`#FF1E38`)** LED segments.
 
 ---
 
