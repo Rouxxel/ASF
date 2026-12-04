@@ -1,4 +1,4 @@
-# Tech Stack – Acoustic Spot Finder (v1)
+﻿# Tech Stack – Acoustic Spot Finder (v1)
 
 Companion to [PRD.md.md](PRD.md.md), [ARCHITECTURE.md](ARCHITECTURE.md) and [AESTHETIC.md.md](AESTHETIC.md.md).
 
@@ -46,7 +46,7 @@ Exact versions are pinned by `mobile/pubspec.lock`. Use the latest versions comp
 | Concern | Package / tool | Why |
 | :--- | :--- | :--- |
 | Language / SDK | Dart (`^3.14.0`), Flutter stable (3.50.x installed) | Existing project baseline |
-| UI toolkit | `flutter/material.dart` (Material 3) with a fully custom `ThemeData` | Replaces the template's `material_ui` import; design is custom, see AESTHETIC.md.md |
+| UI toolkit | `material_ui` (Material 3 widgets, import `package:material_ui/material_ui.dart`) with a fully custom `ThemeData` | The official Flutter package that replaces the deprecated `flutter/material.dart`; design is custom, see AESTHETIC.md.md |
 | State management | `flutter_riverpod` | Compile-safe, testable, no `BuildContext` dependency for sensor streams |
 | Navigation | `go_router` | Declarative routes, deep links to a spot |
 | Database | `drift`, `sqlite3_flutter_libs`, dev: `drift_dev`, `build_runner` | Typed, queryable local SQLite with migrations |
