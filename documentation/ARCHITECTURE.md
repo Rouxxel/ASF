@@ -1,0 +1,258 @@
+# Architecture – Acoustic Spot Finder (v1)
+
+Companion to [PRD.md.md](PRD.md.md), [TECH_STACK.md](TECH_STACK.md) and [AESTHETIC.md.md](AESTHETIC.md.md). This describes the **target** design. The code in `mobile/` currently contains only the default Flutter template.
+
+## 1. Architectural Style
+Feature-first modules with three layers inside each feature. UI never touches the database or a sensor directly.
+
+```mermaid
+flowchart LR
+    subgraph Presentation
+        W["Screens and widgets"]
+        P["Riverpod providers / notifiers"]
+    end
+    subgraph Domain
+        M["Models and pure logic (Leq, filters, geo math)"]
+    end
+    subgraph Data
+        R["Repositories"]
+        DB[("drift / SQLite")]
+        FS[("App files: photos, .glb")]
+        SV["Services: mic, GPS, battery, ARCore channel"]
+    end
+    W --> P --> R
+    P --> M
+    R --> DB
+    R --> FS
+    R --> SV
+```
+
+Rules:
+- Widgets read state from providers and call notifier methods only.
+- Pure logic (dB smoothing, filtering, distance, color scale) lives in `domain/` with no Flutter or plugin imports, so it is unit-testable.
+- Plugins and platform channels are wrapped by services behind an interface, so tests use fakes.
+
+## 2. System Context
+
+```mermaid
+flowchart TB
+    User(["User"]) --> App["Acoustic Spot Finder app"]
+    App --> Mic["Microphone"]
+    App --> GPS["GPS / compass"]
+    App --> Cam["Camera / ARCore"]
+    App --> Disk[("Local storage")]
+    App -->|"tile requests only"| OSM["OpenStreetMap tiles"]
+```
+
+## 3. Directory & File Map (target)
+
+```text
+mobile/
+  pubspec.yaml
+  analysis_options.yaml
+  lib/
+    main.dart                    # runApp(ProviderScope(child: AsfApp()))
+    app.dart                     # MaterialApp.router + theme
+    core/
+      theme/                     # tokens, ThemeData, glass/gel widgets (Obsidian Aero)
+      router/                    # go_router configuration
+      db/                        # drift database, tables, DAOs, migrations
+      services/                  # permissions, battery, clock, file paths
+      utils/                     # shared helpers
+    features/
+      sensing/                   # mic dB stream, rolling Leq, GPS stream, pairing
+        data/ domain/ presentation/
+      walk/                      # walk sessions: start/stop, logging, summary
+      map/                       # flutter_map screen, heatmap layer, tile cache, filters UI
+      spots/                     # quick pin, tags, photo, detail card, filtering logic
+      scan3d/                    # scan screen, capability check, ARCore channel client
+      viewer/                    # .glb viewer + waypoint overlay
+      storage/                   # storage manager, usage, deletion
+      settings/                  # thresholds (storage cap, dB range), about
+  android/app/src/main/kotlin/com/rouxxel/asf/
+    MainActivity.kt
+    ar/                          # ARCore session, point cloud accumulation, GLB writer, channels
+  assets/                        # fonts (Inter, JetBrains Mono), original icons
+  test/                          # mirrors lib/ structure
+```
+
+## 4. Modules & Responsibilities
+
+| Module | Responsibility | Depends on |
+| :--- | :--- | :--- |
+| `core/theme` | Palette, typography, glass panels, gel buttons, LED widgets | Flutter only |
+| `core/db` | drift schema, DAOs, migrations, in-memory test DB | drift |
+| `core/router` | Route table and guards (permissions onboarding) | go_router |
+| `core/services` | Permission requests, battery level, file paths | plugins |
+| `sensing` | dB sampling, rolling-window Leq/min/max, GPS stream, accuracy gating, reading pairing | core/services |
+| `walk` | Session lifecycle, periodic reading persistence, distance and avg dB | sensing, core/db |
+| `map` | Tiles, heatmap layer, filters (max dB, time window, tag), spot markers | core/db, spots |
+| `spots` | Create/edit/delete spots, tags, photos, detail card | core/db, sensing |
+| `scan3d` | Capability check, timed scan session, channel client, waypoint capture | sensing, core/db |
+| `viewer` | Load `.glb`, show waypoints | scan3d data, core/db |
+| `storage` | Disk usage per scan, delete, threshold warning | core/db, core/services |
+
+Feature modules do not import each other's `presentation/`. Cross-feature use goes through repositories or domain models.
+
+## 5. Navigation
+
+```mermaid
+flowchart TD
+    Start(["Launch"]) --> Perm{"Permissions granted?"}
+    Perm -->|no| Onb["Permission onboarding"] --> Home
+    Perm -->|yes| Home["Map (home)"]
+    Home --> Walk["Walk session screen"]
+    Home --> Pin["Quick pin sheet"]
+    Home --> Detail["Spot detail card"]
+    Home --> Filters["Filter sheet"]
+    Home --> Scan["3D scan screen"]
+    Detail --> Viewer["3D viewer"]
+    Home --> Storage["Storage manager"]
+    Home --> Settings["Settings"]
+    Scan -->|"no ARCore / depth"| Pin
+```
+
+## 6. Data Model
+
+```mermaid
+erDiagram
+    WALK_SESSIONS ||--o{ SOUND_READINGS : "contains"
+    SPOTS ||--o{ SPOT_3D_WAYPOINTS : "has"
+    WALK_SESSIONS {
+        int id PK
+        datetime started_at
+        datetime ended_at
+        real distance_meters
+        real avg_db
+    }
+    SOUND_READINGS {
+        int id PK
+        int session_id FK "nullable"
+        real latitude
+        real longitude
+        real accuracy_m
+        real db_avg
+        real db_min
+        real db_max
+        datetime recorded_at
+    }
+    SPOTS {
+        int id PK
+        text title
+        text tag
+        text notes
+        real latitude
+        real longitude
+        real heading_deg
+        real db_avg
+        text photo_path
+        text glb_path
+        int glb_size_bytes
+        datetime created_at
+    }
+    SPOT_3D_WAYPOINTS {
+        int id PK
+        int spot_id FK
+        real pos_x
+        real pos_y
+        real pos_z
+        real db_value
+        int offset_ms
+    }
+```
+
+Notes:
+- `sound_readings.session_id` is null for one-off readings. Deleting a session deletes its readings. Deleting a spot deletes its waypoints and its files on disk.
+- `glb_path` and `photo_path` are paths relative to the app documents directory, not absolute, so they survive reinstalls of the same data.
+- Indexes: `sound_readings(recorded_at)`, `sound_readings(latitude, longitude)`, `spots(tag)`, `spot_3d_waypoints(spot_id)`.
+- Schema changes require a drift migration and a migration test.
+
+## 7. Key Flows
+
+### 7.1 Passive walk logging
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant W as Walk notifier
+    participant S as Sensing service
+    participant R as Repository
+    participant DB as SQLite
+    U->>W: Start walk
+    W->>R: create session
+    loop every few seconds
+        S->>S: mic dB, rolling 3-5 s Leq/min/max
+        S->>S: GPS fix
+        alt accuracy <= 25 m and battery >= 15%
+            S->>W: paired reading
+            W->>R: save reading
+            R->>DB: insert
+        else rejected or low battery
+            S->>W: skip / pause
+        end
+    end
+    U->>W: Stop walk
+    W->>R: close session (distance, avg dB)
+```
+
+### 7.2 3D Spot Bubble scan
+```mermaid
+stateDiagram-v2
+    [*] --> CheckingSupport
+    CheckingSupport --> Unsupported: no ARCore / depth
+    CheckingSupport --> Ready
+    Unsupported --> PhotoPinFallback
+    Ready --> Scanning: tap Scan Spot
+    Scanning --> Scanning: pose + points + dB every 0.5 s
+    Scanning --> Finalizing: stop or 60 s cap or thermal warning
+    Finalizing --> Saved: .glb written (<30 MB), waypoints stored
+    Finalizing --> Failed: export error
+    Failed --> Ready
+    Saved --> [*]
+    PhotoPinFallback --> [*]
+```
+
+Channel contract (Dart to Kotlin), defined before implementation so both sides can be built in parallel:
+- `MethodChannel("asf/ar")`: `isSupported() -> {arcore: bool, depth: bool}`, `startScan()`, `stopScan() -> {glbPath, sizeBytes}`.
+- `EventChannel("asf/ar/events")`: stream of `{offsetMs, x, y, z, trackingState, pointCount}`.
+- Dart pairs each event with the current dB reading and stores waypoints. Kotlin owns only geometry and the `.glb` file.
+
+### 7.3 Map filtering
+```mermaid
+flowchart LR
+    F["Filter state: max dB, time window, tags"] --> Q["Repository query"]
+    DB[("SQLite")] --> Q
+    Q --> AGG["Aggregate to grid cells by zoom"]
+    AGG --> L["Heatmap layer (CustomPainter)"]
+    Q --> PINS["Spot markers"]
+```
+
+## 8. Cross-Cutting Concerns
+- **Theme:** all colors, gradients, blur and glow values come from `core/theme` tokens mapped from AESTHETIC.md.md. No hard-coded colors in feature code. Text must keep a 7:1 contrast ratio on its background.
+- **Permissions:** requested just in time with a rationale screen. Denial degrades features and never crashes.
+- **Errors:** repositories return typed results. Sensor and channel failures surface as UI states.
+- **Battery / thermal:** sensing pauses below 15% battery. Scans auto-finalize at 60 s.
+- **Privacy:** only numeric dB metrics persist. No audio buffer outlives the rolling window.
+- **Performance:** the heatmap is drawn with a single painter from aggregated cells, not one widget per reading.
+
+## 9. Shared / High-Contention Files
+Edit these serially across parallel work:
+- `mobile/pubspec.yaml`, `mobile/pubspec.lock`
+- `mobile/lib/core/db/` (tables, database class, migrations, generated `*.g.dart`)
+- `mobile/lib/core/router/` route table
+- `mobile/lib/core/theme/` tokens and `ThemeData`
+- `mobile/lib/main.dart`, `mobile/lib/app.dart`
+- `mobile/android/app/src/main/AndroidManifest.xml`, `mobile/android/app/build.gradle.kts`
+- `mobile/ios/Runner/Info.plist`
+
+## 10. Milestone Map
+
+```mermaid
+flowchart LR
+    M0["M0 Foundation: rename, theme, deps, router, DB"] --> M1["M1 Acoustic + Map core"]
+    M1 --> M2["M2 Spots + Filters"]
+    M1 --> M3["M3 ARCore 3D bubble (spike first)"]
+    M2 --> M4["M4 3D viewer + polish"]
+    M3 --> M4
+```
+
+M0 is added so project-wide changes (package rename, dependencies, theme tokens, router, database skeleton) land once and early, because they touch the shared files above.

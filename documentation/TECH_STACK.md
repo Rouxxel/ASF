@@ -1,0 +1,103 @@
+# Tech Stack – Acoustic Spot Finder (v1)
+
+Companion to [PRD.md.md](PRD.md.md), [ARCHITECTURE.md](ARCHITECTURE.md) and [AESTHETIC.md.md](AESTHETIC.md.md).
+
+## 1. Principles
+- **Offline-first, zero backend.** Everything runs on the device. The only network traffic is OpenStreetMap tile fetching, which is cached.
+- **Android first.** v1 is built and verified on Android only. iOS code stays buildable but is untested.
+- **Open and permissive.** Every dependency and asset must be free to redistribute under Apache-2.0. No accounts or paid services.
+- **Packages are libraries, not services.** "Third party" below means open-source packages from pub.dev that are compiled into the app. They need no sign-up or server.
+
+## 2. Stack Overview
+
+```mermaid
+flowchart TB
+    subgraph App["Flutter app (Dart)"]
+        UI["UI: Material 3 + custom Obsidian Aero theme"]
+        STATE["State: flutter_riverpod"]
+        NAV["Navigation: go_router"]
+        DATA["Persistence: drift (SQLite) + path_provider"]
+        MAP["Map: flutter_map + latlong2 + tile cache"]
+        SENS["Sensors: noise_meter, geolocator, sensors_plus, battery_plus"]
+        VIEW["3D viewer: flutter_3d_controller"]
+        CAM["Photos: image_picker"]
+    end
+    subgraph Native["Android native (Kotlin)"]
+        AR["ARCore session via MethodChannel / EventChannel"]
+        GLB["Point cloud to .glb exporter"]
+    end
+    subgraph Ext["External"]
+        OSM["OpenStreetMap tile servers"]
+    end
+    UI --> STATE --> DATA
+    UI --> NAV
+    STATE --> SENS
+    STATE --> MAP
+    STATE --> VIEW
+    STATE --> CAM
+    STATE <-->|"platform channels"| AR --> GLB
+    MAP -->|"HTTPS tiles, cached"| OSM
+```
+
+## 3. Dependencies
+
+Exact versions are pinned by `mobile/pubspec.lock`. Use the latest versions compatible with the installed Flutter SDK when adding a package, and record any version-specific quirk in the project learnings.
+
+| Concern | Package / tool | Why |
+| :--- | :--- | :--- |
+| Language / SDK | Dart (`^3.14.0`), Flutter stable (3.50.x installed) | Existing project baseline |
+| UI toolkit | `flutter/material.dart` (Material 3) with a fully custom `ThemeData` | Replaces the template's `material_ui` import; design is custom, see AESTHETIC.md.md |
+| State management | `flutter_riverpod` | Compile-safe, testable, no `BuildContext` dependency for sensor streams |
+| Navigation | `go_router` | Declarative routes, deep links to a spot |
+| Database | `drift`, `sqlite3_flutter_libs`, dev: `drift_dev`, `build_runner` | Typed, queryable local SQLite with migrations |
+| File storage | `path_provider` | App directory for photos and `.glb` files |
+| Map | `flutter_map`, `latlong2` | OpenStreetMap rendering without an API key |
+| Tile caching | `flutter_map_cache` + `dio_cache_interceptor_file_store` (or equivalent) | FR-1.4 offline reuse of viewed tiles |
+| Heatmap | Custom `CustomPainter` layer / `CircleLayer` | Avoids an unmaintained heatmap package, keeps 60 FPS via aggregation |
+| Microphone dB | `noise_meter` | Stream of dB values from the mic. `record` is the fallback if it proves unreliable |
+| Location | `geolocator` | Position, accuracy, foreground service for walk logging |
+| Heading / motion | `sensors_plus` | Compass heading for spot anchoring, motion for adaptive sampling |
+| Battery | `battery_plus` | Pause polling under 15% |
+| Permissions | `permission_handler` | Mic, location, camera, notifications |
+| Photos | `image_picker` | Reference photo capture (compressed) |
+| 3D viewer | `flutter_3d_controller` | Display `.glb` with orbit/zoom. Waypoints are drawn as an overlay or injected nodes |
+| 3D capture | Kotlin + ARCore SDK (`com.google.ar:core`) via `MethodChannel` / `EventChannel` | No Flutter package does what the PRD needs |
+| Fonts | Inter and JetBrains Mono (SIL OFL) bundled as assets | Offline, no runtime font download |
+| Lints | `flutter_lints` | Already present |
+| Tests | `flutter_test`, `drift` in-memory DB, a mocking helper such as `mocktail` | Unit, widget, DB tests |
+
+## 4. 3D Scan Approach (Decision)
+A scan runs entirely on the phone. ARCore provides camera pose, tracked feature points and, on supported devices, a depth image. It does not output a ready-made mesh.
+
+- **v1 target:** accumulate a point cloud (feature points and, where available, depth-derived points) with per-point color and the 30-60 s walkthrough path, write it as a glTF/`.glb` (points primitive, optionally a coarse mesh), and store `(x, y, z, dB)` waypoints in the database.
+- **Quality expectation:** a recognizable sparse or medium-density point cloud. Photorealistic meshes or Gaussian splats need cloud processing and are out of scope (see FUTURE_FEATURES.md.md).
+- **Spike first:** milestone 3 starts with a time-boxed spike to prove capture and `.glb` export on a real device before dependent issues begin.
+- **Fallback:** if the phone lacks ARCore or depth support, the 3D button is disabled and the app uses Photo + 2D pin mode.
+
+## 5. Platform Configuration
+- **Android package id:** `com.rouxxel.asf` (renamed from the template's `com.example.mobile`).
+- **Android permissions:** `RECORD_AUDIO`, `ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION`, `CAMERA`, `INTERNET`, foreground-service location type for walk logging.
+- **Manifest feature flags:** `com.google.ar.core` set to `optional` so the app installs on non-ARCore phones.
+- **OSM tile policy:** set a descriptive `userAgentPackageName`, cache tiles, and do not bulk-prefetch. The default OSM tile server is for light use only.
+
+## 6. Canonical Commands
+All commands run from `mobile/`.
+
+| Task | Command |
+| :--- | :--- |
+| Install dependencies | `flutter pub get` |
+| Generate code (drift) | `dart run build_runner build --delete-conflicting-outputs` |
+| Static analysis | `flutter analyze` |
+| Format | `dart format .` |
+| Test, all | `flutter test` |
+| Test, one file | `flutter test test/path/to_test.dart` |
+| Run on a device | `flutter run` |
+| Debug APK | `flutter build apk --debug` |
+
+## 7. Quality Gates
+A change is mergeable only when `flutter analyze` reports no issues and `flutter test` passes. There is no hosted CI yet; adding a GitHub Actions workflow for these two commands is a possible follow-up.
+
+## 8. Licensing and Privacy Constraints
+- Repository is intended to be public under Apache-2.0. Every icon, font, texture and image must be original or licensed MIT / Apache-2.0 / OFL / CC0.
+- No raw audio is ever stored. Only computed dB metrics are persisted.
+- No analytics, ads or network uploads in v1.
