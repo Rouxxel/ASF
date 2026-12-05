@@ -1,6 +1,6 @@
 ﻿# Tech Stack – Acoustic Spot Finder (v1)
 
-Companion to [PRD.md.md](PRD.md.md), [ARCHITECTURE.md](ARCHITECTURE.md) and [AESTHETIC.md.md](AESTHETIC.md.md).
+Companion to [PRD.md](PRD.md), [ARCHITECTURE.md](ARCHITECTURE.md) and [AESTHETIC.md](AESTHETIC.md).
 
 ## 1. Principles
 - **Offline-first, zero backend.** Everything runs on the device. The only network traffic is OpenStreetMap tile fetching, which is cached.
@@ -46,7 +46,7 @@ Exact versions are pinned by `mobile/pubspec.lock`. Use the latest versions comp
 | Concern | Package / tool | Why |
 | :--- | :--- | :--- |
 | Language / SDK | Dart (`^3.14.0`), Flutter stable (3.50.x installed) | Existing project baseline |
-| UI toolkit | `material_ui` (Material 3 widgets, import `package:material_ui/material_ui.dart`) with a fully custom `ThemeData` | The official Flutter package that replaces the deprecated `flutter/material.dart`; design is custom, see AESTHETIC.md.md |
+| UI toolkit | `material_ui` (Material 3 widgets, import `package:material_ui/material_ui.dart`) with a fully custom `ThemeData` | The official Flutter package that replaces the deprecated `flutter/material.dart`; design is custom, see AESTHETIC.md |
 | State management | `flutter_riverpod` | Compile-safe, testable, no `BuildContext` dependency for sensor streams |
 | Navigation | `go_router` | Declarative routes, deep links to a spot |
 | Database | `drift`, `sqlite3_flutter_libs`, dev: `drift_dev`, `build_runner` | Typed, queryable local SQLite with migrations |
@@ -70,7 +70,7 @@ Exact versions are pinned by `mobile/pubspec.lock`. Use the latest versions comp
 A scan runs entirely on the phone. ARCore provides camera pose, tracked feature points and, on supported devices, a depth image. It does not output a ready-made mesh.
 
 - **v1 target:** accumulate a point cloud (feature points and, where available, depth-derived points) with per-point color and the 30-60 s walkthrough path, write it as a glTF/`.glb` (points primitive, optionally a coarse mesh), and store `(x, y, z, dB)` waypoints in the database.
-- **Quality expectation:** a recognizable sparse or medium-density point cloud. Photorealistic meshes or Gaussian splats need cloud processing and are out of scope (see FUTURE_FEATURES.md.md).
+- **Quality expectation:** a recognizable sparse or medium-density point cloud. Photorealistic meshes or Gaussian splats need cloud processing and are out of scope (see FUTURE_FEATURES.md).
 - **Spike first:** milestone 3 starts with a time-boxed spike to prove capture and `.glb` export on a real device before dependent issues begin.
 - **Fallback:** if the phone lacks ARCore or depth support, the 3D button is disabled and the app uses Photo + 2D pin mode.
 

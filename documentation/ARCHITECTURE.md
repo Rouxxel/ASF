@@ -1,6 +1,6 @@
-# Architecture – Acoustic Spot Finder (v1)
+﻿# Architecture – Acoustic Spot Finder (v1)
 
-Companion to [PRD.md.md](PRD.md.md), [TECH_STACK.md](TECH_STACK.md) and [AESTHETIC.md.md](AESTHETIC.md.md). This describes the **target** design. The code in `mobile/` currently contains only the default Flutter template.
+Companion to [PRD.md](PRD.md), [TECH_STACK.md](TECH_STACK.md) and [AESTHETIC.md](AESTHETIC.md). This describes the **target** design. The code in `mobile/` currently contains only the default Flutter template.
 
 ## 1. Architectural Style
 Feature-first modules with three layers inside each feature. UI never touches the database or a sensor directly.
@@ -227,7 +227,7 @@ flowchart LR
 ```
 
 ## 8. Cross-Cutting Concerns
-- **Theme:** all colors, gradients, blur and glow values come from `core/theme` tokens mapped from AESTHETIC.md.md. No hard-coded colors in feature code. Text must keep a 7:1 contrast ratio on its background.
+- **Theme:** all colors, gradients, blur and glow values come from `core/theme` tokens mapped from AESTHETIC.md. No hard-coded colors in feature code. Text must keep a 7:1 contrast ratio on its background.
 - **Permissions:** requested just in time with a rationale screen. Denial degrades features and never crashes.
 - **Errors:** repositories return typed results. Sensor and channel failures surface as UI states.
 - **Battery / thermal:** sensing pauses below 15% battery. Scans auto-finalize at 60 s.
