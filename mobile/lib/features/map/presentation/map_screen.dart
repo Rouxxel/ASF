@@ -11,6 +11,7 @@ import '../../../core/theme/widgets/glass_panel.dart';
 import '../../sensing/data/location_service.dart';
 import 'heatmap_layer.dart';
 import 'map_providers.dart';
+import 'spot_markers_layer.dart';
 
 /// Base map with the user's location and the main action bar.
 class MapScreen extends ConsumerStatefulWidget {
@@ -101,6 +102,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
   List<Widget> _buildLayers() => [
     _buildTileLayer(),
     const HeatmapLayer(),
+    const SpotMarkersLayer(),
     _buildLocationLayer(),
   ];
 
