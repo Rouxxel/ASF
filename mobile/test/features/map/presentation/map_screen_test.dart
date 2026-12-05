@@ -10,6 +10,7 @@ import 'package:mobile/features/map/presentation/map_providers.dart';
 import 'package:mobile/features/map/presentation/map_screen.dart';
 import 'package:mobile/features/sensing/data/location_providers.dart';
 import 'package:mobile/features/sensing/data/location_service.dart';
+import 'package:mobile/features/spots/data/spot_providers.dart';
 
 class _FakeSource implements LocationSource {
   _FakeSource({this.enabled = true});
@@ -70,6 +71,7 @@ Future<void> pumpMap(
     ProviderScope(
       overrides: [
         readingsInBoundsProvider.overrideWith((ref, bounds) async => const []),
+        spotsProvider.overrideWith((ref) => Stream.value(const [])),
         tileProviderProvider.overrideWithValue(BlankTileProvider()),
         locationSourceProvider.overrideWithValue(
           _FakeSource(enabled: serviceEnabled),
