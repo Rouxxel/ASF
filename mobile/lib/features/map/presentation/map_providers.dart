@@ -6,8 +6,10 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:latlong2/latlong.dart';
 
+import '../../../core/services/app_paths.dart';
 import '../../sensing/data/location_providers.dart';
 import '../../sensing/data/location_service.dart';
+import '../data/tile_cache.dart';
 
 /// OpenStreetMap raster tile URL template.
 const String osmTileUrlTemplate =
@@ -16,11 +18,14 @@ const String osmTileUrlTemplate =
 /// Package name sent in the tile request User-Agent.
 const String mapUserAgentPackageName = 'com.rouxxel.asf';
 
-/// Tile provider used by the base map. Override to add caching or, in tests,
-/// to avoid network access.
-final tileProviderProvider = Provider<TileProvider>(
-  (ref) => NetworkTileProvider(),
-);
+/// Tile provider used by the base map: disk-cached once the app paths are
+/// known, plain network until then. Override in tests to avoid network access.
+final tileProviderProvider = Provider<TileProvider>((ref) {
+  final paths = ref.watch(appPathsProvider).value;
+  return paths == null
+      ? NetworkTileProvider()
+      : createCachedTileProvider(paths);
+});
 
 /// Latest result of locating the user: a [position] or a [failure].
 class MapLocationState {
