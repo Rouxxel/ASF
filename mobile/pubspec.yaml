@@ -52,6 +52,7 @@ dependencies:
   battery_plus: ^7.1.2
   permission_handler: ^12.0.1
   image_picker: ^1.2.4
+  webview_flutter: ^4.14.1
 dev_dependencies:
   flutter_test:
     sdk: flutter
@@ -107,6 +108,10 @@ flutter:
   #
   # For details regarding fonts from package dependencies,
   # see https://flutter.dev/to/font-from-package
+
+  assets:
+    - assets/viewer/viewer.html
+    - assets/viewer/LICENSE-three.txt
 
   fonts:
     - family: Inter
