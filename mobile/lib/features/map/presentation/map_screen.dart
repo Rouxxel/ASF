@@ -9,6 +9,7 @@ import '../../../core/theme/tokens.dart';
 import '../../../core/theme/widgets/gel_button.dart';
 import '../../../core/theme/widgets/glass_panel.dart';
 import '../../sensing/data/location_service.dart';
+import 'filter_sheet.dart';
 import 'heatmap_layer.dart';
 import 'map_providers.dart';
 import 'spot_markers_layer.dart';
@@ -176,6 +177,20 @@ class _ActionBar extends StatelessWidget {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
+          Flexible(
+            child: GelButton(
+              key: const ValueKey('action-Filters'),
+              onPressed: () => showFilterSheet(context),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+              child: const Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.tune, size: 20),
+                  Text('Filters', style: TextStyle(fontSize: 11)),
+                ],
+              ),
+            ),
+          ),
           for (final (label, route, icon) in _actions)
             Flexible(
               child: GelButton(
