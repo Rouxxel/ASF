@@ -59,7 +59,8 @@ void main() {
     expect(find.text('Spot not found'), findsOneWidget);
     router.go(AppRoutes.viewerFor('xyz'));
     await tester.pumpAndSettle();
-    expect(find.text('3D viewer xyz'), findsOneWidget);
+    expect(appBarTitle('3D viewer'), findsOneWidget);
+      expect(find.text('Spot not found'), findsOneWidget);
   });
 
   testWidgets('redirects to onboarding when permissions are missing', (
