@@ -9,6 +9,7 @@ import '../../../core/theme/widgets/gel_button.dart';
 import '../../../core/theme/widgets/glass_panel.dart';
 import '../../../core/theme/widgets/led_readout.dart';
 import '../../sensing/presentation/live_meter.dart';
+import 'status_banner.dart';
 import 'walk_controller.dart';
 
 /// Records a walk: live meter, saved/rejected counts, elapsed time and a
@@ -30,7 +31,7 @@ class WalkScreen extends ConsumerWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // Warning banners (weak GPS, low battery) go here.
+              StatusBanner(walk: walk),
               GlassPanel(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
