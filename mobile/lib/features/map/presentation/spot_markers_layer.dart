@@ -9,11 +9,20 @@ import '../../../core/theme/tokens.dart';
 import '../../spots/data/spot_providers.dart';
 import '../../spots/domain/spot.dart';
 import '../domain/db_color_scale.dart';
+import 'filter_providers.dart';
 
 /// Spots shown on the map. Apply the map filter here so every consumer
 /// sees the same set.
 final visibleSpotsProvider = Provider<List<Spot>>((ref) {
-  return ref.watch(spotsProvider).value ?? const [];
+  final spots = ref.watch(spotsProvider).value ?? const <Spot>[];
+  final filter = ref.watch(mapFilterProvider);
+  if (filter.isEmpty) return spots;
+  // A spot without a measured level is not excluded by the dB limit.
+  return [
+    for (final spot in spots)
+      if (filter.matches(spot.dbAvg ?? 0, spot.createdAt, spot.tag?.label))
+        spot,
+  ];
 });
 
 /// One tappable marker per visible spot, colored by its average dB band.

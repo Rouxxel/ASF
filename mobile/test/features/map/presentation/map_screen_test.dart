@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:mobile/core/router/app_router.dart';
 import 'package:mobile/core/services/permission_service.dart';
 import 'package:mobile/features/map/data/readings_query.dart';
+import 'package:mobile/features/map/presentation/filter_sheet.dart';
 import 'package:mobile/features/map/presentation/map_providers.dart';
 import 'package:mobile/features/map/presentation/map_screen.dart';
 import 'package:mobile/features/sensing/data/location_providers.dart';
@@ -95,6 +96,17 @@ void main() {
     for (final label in ['Walk', 'Pin', 'Scan', 'Storage', 'Settings']) {
       expect(find.text(label), findsOneWidget);
     }
+  });
+
+  testWidgets('Filters button opens the filter sheet', (tester) async {
+    tester.view.physicalSize = const Size(800, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await pumpMap(tester);
+    expect(find.byType(FilterSheet), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('action-Filters')));
+    await tester.pumpAndSettle();
+    expect(find.byType(FilterSheet), findsOneWidget);
   });
 
   final routes = {

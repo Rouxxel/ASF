@@ -9,6 +9,7 @@ import '../../../core/db/database_provider.dart';
 import '../../sensing/domain/paired_reading.dart';
 import '../domain/heat_cells.dart';
 import '../domain/map_filter.dart';
+import '../presentation/filter_providers.dart';
 
 /// Inclusive latitude/longitude box used as a query key.
 class ReadingBounds {
@@ -109,5 +110,9 @@ final readingsChangedProvider = StreamProvider.autoDispose<void>((ref) {
 final readingsInBoundsProvider = FutureProvider.autoDispose
     .family<List<PairedReading>, ReadingBounds>((ref, bounds) {
       ref.watch(readingsChangedProvider);
-      return queryReadings(ref.watch(databaseProvider), bounds);
+      return queryReadings(
+        ref.watch(databaseProvider),
+        bounds,
+        filter: ref.watch(mapFilterProvider),
+      );
     }, retry: (_, _) => null);
