@@ -11,3 +11,13 @@ Rebuild (Node 18+):
 
 Then inline `out.js` into a `<script>` tag of `viewer.html` (replace any
 `</script` inside it with `<\/script`).
+
+## License notice
+
+three.js is MIT licensed, so the notice must ship with the bundle. The build uses
+--legal-comments=none, so keep these when rebuilding:
+
+- ssets/viewer/LICENSE-three.txt (copy 
+ode_modules/three/LICENSE, declared in pubspec.yaml).
+- The banner comment right after <!doctype html> in iewer.html. Update the three.js
+  version in it when upgrading.
