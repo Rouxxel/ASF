@@ -30,7 +30,7 @@ void main() {
   const routes = <String, String>{
     '/walk': 'Walk',
     '/pin': 'Quick pin',
-    '/spot/42': 'Spot detail',
+    '/spot/abc': 'Spot',
     '/scan': '3D scan',
     '/viewer/42': '3D viewer',
     '/storage': 'Storage',
@@ -56,7 +56,7 @@ void main() {
     final router = container.read(appRouterProvider);
     router.go(AppRoutes.spot('abc'));
     await tester.pumpAndSettle();
-    expect(find.text('Spot detail abc'), findsOneWidget);
+    expect(find.text('Spot not found'), findsOneWidget);
     router.go(AppRoutes.viewerFor('xyz'));
     await tester.pumpAndSettle();
     expect(find.text('3D viewer xyz'), findsOneWidget);
