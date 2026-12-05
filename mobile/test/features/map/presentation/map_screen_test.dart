@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mobile/core/router/app_router.dart';
 import 'package:mobile/core/services/permission_service.dart';
+import 'package:mobile/features/map/data/readings_query.dart';
 import 'package:mobile/features/map/presentation/map_providers.dart';
 import 'package:mobile/features/map/presentation/map_screen.dart';
 import 'package:mobile/features/sensing/data/location_providers.dart';
@@ -68,6 +69,7 @@ Future<void> pumpMap(
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
+        readingsInBoundsProvider.overrideWith((ref, bounds) async => const []),
         tileProviderProvider.overrideWithValue(BlankTileProvider()),
         locationSourceProvider.overrideWithValue(
           _FakeSource(enabled: serviceEnabled),

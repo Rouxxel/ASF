@@ -9,6 +9,7 @@ import '../../../core/theme/tokens.dart';
 import '../../../core/theme/widgets/gel_button.dart';
 import '../../../core/theme/widgets/glass_panel.dart';
 import '../../sensing/data/location_service.dart';
+import 'heatmap_layer.dart';
 import 'map_providers.dart';
 
 /// Base map with the user's location and the main action bar.
@@ -97,7 +98,11 @@ class _MapScreenState extends ConsumerState<MapScreen> {
   }
 
   /// Map layers, bottom to top. Add or swap one entry per feature.
-  List<Widget> _buildLayers() => [_buildTileLayer(), _buildLocationLayer()];
+  List<Widget> _buildLayers() => [
+    _buildTileLayer(),
+    const HeatmapLayer(),
+    _buildLocationLayer(),
+  ];
 
   Widget _buildTileLayer() => TileLayer(
     urlTemplate: osmTileUrlTemplate,
