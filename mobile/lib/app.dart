@@ -1,19 +1,19 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'core/router/app_router.dart';
+import 'core/theme/asf_theme.dart';
+
 /// Root widget of the Acoustic Spot Finder app.
-class AsfApp extends StatelessWidget {
+class AsfApp extends ConsumerWidget {
   const AsfApp({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
+  Widget build(BuildContext context, WidgetRef ref) {
+    return MaterialApp.router(
       title: 'Acoustic Spot Finder',
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: Colors.teal),
-      ),
-      home: const Scaffold(
-        body: Center(child: Text('Acoustic Spot Finder')),
-      ),
+      theme: asfTheme(),
+      routerConfig: ref.watch(appRouterProvider),
     );
   }
 }
