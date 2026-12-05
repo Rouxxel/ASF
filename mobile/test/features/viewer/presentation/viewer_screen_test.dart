@@ -5,7 +5,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mobile/core/services/app_paths.dart';
 import 'package:mobile/features/spots/data/spot_providers.dart';
+import 'package:mobile/features/scan3d/data/waypoint_repository.dart';
 import 'package:mobile/features/spots/domain/spot.dart';
+import 'package:mobile/features/viewer/data/viewer_model_provider.dart';
 import 'package:mobile/features/viewer/presentation/viewer_screen.dart';
 
 // test/fixtures/sample.glb is a 4-point glTF 2.0 point cloud (mode 0 with
@@ -28,12 +30,18 @@ Future<void> _pump(
   Spot? spot,
   required Directory root,
   List<String>? shown,
+  List<Waypoint> waypoints = const [],
+  Directory? cache,
 }) async {
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
         appPathsProvider.overrideWith((ref) => AppPaths(root.path)),
         spotByIdProvider.overrideWith((ref, id) => spot),
+        spotWaypointsProvider.overrideWith((ref, id) async => waypoints),
+        viewerCacheDirProvider.overrideWith(
+          (ref) async => cache ?? Directory('${root.path}/cache'),
+        ),
         glbViewerBuilderProvider.overrideWithValue((context, path) {
           shown?.add(path);
           return const Text('fake viewer');
@@ -100,5 +108,50 @@ void main() {
     expect(find.widgetWithText(AppBar, '3D viewer'), findsOneWidget);
     expect(shown, [AppPaths(root.path).toAbsolute('scans/1.glb')]);
     expect(File(shown.single).existsSync(), isTrue);
+  });
+
+  group('with waypoints', () {
+    final waypoints = [
+      const Waypoint(spotId: 1, x: 0, y: 0, z: 0, dbValue: 40, offsetMs: 0),
+      const Waypoint(spotId: 1, x: 1, y: 0, z: 0, dbValue: 90, offsetMs: 1),
+    ];
+
+    Future<List<String>> pumpWithScan(WidgetTester tester) async {
+      File('${root.path}/scans/1.glb')
+        ..createSync(recursive: true)
+        ..writeAsBytesSync(_fixture.readAsBytesSync());
+      final shown = <String>[];
+      await tester.runAsync(() async {
+        await _pump(
+          tester,
+          spotId: '1',
+          spot: _spot(glbPath: 'scans/1.glb'),
+          root: root,
+          shown: shown,
+          waypoints: waypoints,
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+      });
+      await tester.pumpAndSettle();
+      return shown;
+    }
+
+    testWidgets('shows the display file, legend and toggle', (tester) async {
+      final shown = await pumpWithScan(tester);
+      final original = AppPaths(root.path).toAbsolute('scans/1.glb');
+      expect(shown.last, isNot(original));
+      expect(shown.last.startsWith('${root.path}/cache'), isTrue);
+      expect(find.text('Show waypoints'), findsOneWidget);
+      expect(find.text('< 45 dB'), findsOneWidget);
+      expect(find.text('80+ dB'), findsOneWidget);
+    });
+
+    testWidgets('toggle off uses the original file path', (tester) async {
+      final shown = await pumpWithScan(tester);
+      await tester.tap(find.byType(Switch));
+      await tester.pumpAndSettle();
+      expect(shown.last, AppPaths(root.path).toAbsolute('scans/1.glb'));
+      expect(find.text('< 45 dB'), findsNothing);
+    });
   });
 }
