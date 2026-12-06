@@ -11,12 +11,17 @@ class WalkSessions extends Table {
 
 /// One paired dB + GPS reading. `sessionId` is null for one-off readings.
 @TableIndex(name: 'idx_sound_readings_recorded_at', columns: {#recordedAt})
-@TableIndex(name: 'idx_sound_readings_lat_lng', columns: {#latitude, #longitude})
+@TableIndex(
+  name: 'idx_sound_readings_lat_lng',
+  columns: {#latitude, #longitude},
+)
 class SoundReadings extends Table {
   IntColumn get id => integer().autoIncrement()();
-  IntColumn get sessionId => integer()
-      .nullable()
-      .references(WalkSessions, #id, onDelete: KeyAction.cascade)();
+  IntColumn get sessionId => integer().nullable().references(
+    WalkSessions,
+    #id,
+    onDelete: KeyAction.cascade,
+  )();
   RealColumn get latitude => real()();
   RealColumn get longitude => real()();
   RealColumn get accuracyM => real()();
@@ -24,6 +29,12 @@ class SoundReadings extends Table {
   RealColumn get dbMin => real()();
   RealColumn get dbMax => real()();
   DateTimeColumn get recordedAt => dateTime()();
+
+  /// Instant (fast-weighted) calibrated level at the moment of the reading.
+  /// Null for readings stored before schema version 2 and when no finite
+  /// level was available. Declared last so new and migrated databases have
+  /// the same column order.
+  RealColumn get nowDb => real().nullable()();
 }
 
 /// A saved spot. `photoPath` and `glbPath` are relative to the app documents

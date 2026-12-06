@@ -12,6 +12,7 @@ import 'package:mobile/features/sensing/data/audio_level_service.dart';
 import 'package:mobile/features/sensing/data/audio_providers.dart';
 import 'package:mobile/features/sensing/data/location_providers.dart';
 import 'package:mobile/features/sensing/data/location_service.dart';
+import 'package:mobile/features/walk/data/reading_repository.dart';
 import 'package:mobile/features/walk/data/walk_providers.dart';
 import 'package:mobile/features/walk/data/walk_repository.dart';
 import 'package:mobile/features/walk/presentation/walk_controller.dart';
@@ -235,6 +236,42 @@ void main() {
     expect(read().sessionId, isNull);
     expect(read().saved, 2);
   });
+
+  testWidgets('a saved reading carries the NOW level current at the tick', (
+    tester,
+  ) async {
+    final nowLevels = <double?>[];
+    final nowSub = container
+        .read(audioLevelServiceProvider)
+        .nowDb
+        .listen(nowLevels.add);
+    addTearDown(nowSub.cancel);
+
+    await controller().start();
+    await tester.pump();
+    final id = read().sessionId!;
+
+    emitAudio(50);
+    emitFix(5);
+    await elapse(tester, kLogInterval);
+    final firstNow = nowLevels.last;
+
+    emitAudio(80);
+    await tester.pump();
+    final secondNow = nowLevels.last;
+    await elapse(tester, kLogInterval);
+    expect(read().saved, 2);
+
+    final rows = await tester.runAsync(
+      () => ReadingRepository(database).forSession(id),
+    );
+    expect(firstNow, isNotNull);
+    expect(firstNow!.isFinite, isTrue);
+    expect(secondNow, isNot(firstNow));
+    expect(rows!.map((r) => r.nowDb), [firstNow, secondNow]);
+    container.dispose();
+  });
+
   test('denied microphone permission ends in the error state', () async {
     container.dispose();
     container = makeContainer(permissionsGranted: false);

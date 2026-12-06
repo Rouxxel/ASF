@@ -35,6 +35,7 @@ class ReadingRepository {
             dbMin: reading.dbMin,
             dbMax: reading.dbMax,
             recordedAt: reading.recordedAt,
+            nowDb: drift.Value(reading.nowDb),
           ),
         );
   }

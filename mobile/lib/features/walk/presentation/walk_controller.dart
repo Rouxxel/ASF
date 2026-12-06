@@ -127,14 +127,16 @@ final walkControllerProvider = NotifierProvider<WalkController, WalkState>(
 );
 
 /// Runs a walk: starts the sensors, then every [kLogInterval] pairs the
-/// latest windowed dB with the latest GPS fix and stores it when the fix is
-/// accurate enough.
+/// latest windowed dB and instant NOW level with the latest GPS fix and
+/// stores it when the fix is accurate enough.
 class WalkController extends Notifier<WalkState> {
   Timer? _timer;
   StreamSubscription<DbStats>? _statsSub;
+  StreamSubscription<double?>? _nowSub;
   StreamSubscription<LocationFix>? _positionSub;
   StreamSubscription<int>? _batterySub;
   DbStats? _latestStats;
+  double? _latestNowDb;
   LocationFix? _latestFix;
   bool _starting = false;
   bool _ticking = false;
@@ -153,6 +155,7 @@ class WalkController extends Notifier<WalkState> {
     final audio = ref.read(audioLevelServiceProvider);
     try {
       _latestStats = null;
+      _latestNowDb = null;
       _latestFix = null;
       _lowBattery = false;
 
@@ -180,6 +183,10 @@ class WalkController extends Notifier<WalkState> {
           .createSession(startedAt);
 
       _statsSub = audio.stats.listen((s) => _latestStats = s, onError: (_) {});
+      _nowSub = audio.nowDb.listen(
+        (db) => _latestNowDb = db != null && db.isFinite ? db : null,
+        onError: (_) {},
+      );
       _positionSub = positions.stream!.listen(
         (f) => _latestFix = f,
         onError: (_) {},
@@ -306,6 +313,7 @@ class WalkController extends Notifier<WalkState> {
               dbMin: stats.min,
               dbMax: stats.max,
               recordedAt: ref.read(walkClockProvider)(),
+              nowDb: _latestNowDb,
             ),
             sessionId: id,
           );
@@ -341,8 +349,8 @@ class WalkController extends Notifier<WalkState> {
   Future<void> _cancelListeners() async {
     _timer?.cancel();
     _timer = null;
-    final subs = [_statsSub, _positionSub, _batterySub];
-    _statsSub = _positionSub = _batterySub = null;
+    final subs = [_statsSub, _nowSub, _positionSub, _batterySub];
+    _statsSub = _nowSub = _positionSub = _batterySub = null;
     await Future.wait([
       for (final s in subs)
         if (s != null) s.cancel(),

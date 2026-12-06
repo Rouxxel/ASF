@@ -463,6 +463,15 @@ class $SoundReadingsTable extends SoundReadings
     type: DriftSqlType.dateTime,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _nowDbMeta = const VerificationMeta('nowDb');
+  @override
+  late final GeneratedColumn<double> nowDb = GeneratedColumn<double>(
+    'now_db',
+    aliasedName,
+    true,
+    type: DriftSqlType.double,
+    requiredDuringInsert: false,
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -474,6 +483,7 @@ class $SoundReadingsTable extends SoundReadings
     dbMin,
     dbMax,
     recordedAt,
+    nowDb,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -552,6 +562,12 @@ class $SoundReadingsTable extends SoundReadings
     } else if (isInserting) {
       context.missing(_recordedAtMeta);
     }
+    if (data.containsKey('now_db')) {
+      context.handle(
+        _nowDbMeta,
+        nowDb.isAcceptableOrUnknown(data['now_db']!, _nowDbMeta),
+      );
+    }
     return context;
   }
 
@@ -597,6 +613,10 @@ class $SoundReadingsTable extends SoundReadings
         DriftSqlType.dateTime,
         data['${effectivePrefix}recorded_at'],
       )!,
+      nowDb: attachedDatabase.typeMapping.read(
+        DriftSqlType.double,
+        data['${effectivePrefix}now_db'],
+      ),
     );
   }
 
@@ -616,6 +636,12 @@ class SoundReading extends DataClass implements Insertable<SoundReading> {
   final double dbMin;
   final double dbMax;
   final DateTime recordedAt;
+
+  /// Instant (fast-weighted) calibrated level at the moment of the reading.
+  /// Null for readings stored before schema version 2 and when no finite
+  /// level was available. Declared last so new and migrated databases have
+  /// the same column order.
+  final double? nowDb;
   const SoundReading({
     required this.id,
     this.sessionId,
@@ -626,6 +652,7 @@ class SoundReading extends DataClass implements Insertable<SoundReading> {
     required this.dbMin,
     required this.dbMax,
     required this.recordedAt,
+    this.nowDb,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -641,6 +668,9 @@ class SoundReading extends DataClass implements Insertable<SoundReading> {
     map['db_min'] = Variable<double>(dbMin);
     map['db_max'] = Variable<double>(dbMax);
     map['recorded_at'] = Variable<DateTime>(recordedAt);
+    if (!nullToAbsent || nowDb != null) {
+      map['now_db'] = Variable<double>(nowDb);
+    }
     return map;
   }
 
@@ -657,6 +687,9 @@ class SoundReading extends DataClass implements Insertable<SoundReading> {
       dbMin: Value(dbMin),
       dbMax: Value(dbMax),
       recordedAt: Value(recordedAt),
+      nowDb: nowDb == null && nullToAbsent
+          ? const Value.absent()
+          : Value(nowDb),
     );
   }
 
@@ -675,6 +708,7 @@ class SoundReading extends DataClass implements Insertable<SoundReading> {
       dbMin: serializer.fromJson<double>(json['dbMin']),
       dbMax: serializer.fromJson<double>(json['dbMax']),
       recordedAt: serializer.fromJson<DateTime>(json['recordedAt']),
+      nowDb: serializer.fromJson<double?>(json['nowDb']),
     );
   }
   @override
@@ -690,6 +724,7 @@ class SoundReading extends DataClass implements Insertable<SoundReading> {
       'dbMin': serializer.toJson<double>(dbMin),
       'dbMax': serializer.toJson<double>(dbMax),
       'recordedAt': serializer.toJson<DateTime>(recordedAt),
+      'nowDb': serializer.toJson<double?>(nowDb),
     };
   }
 
@@ -703,6 +738,7 @@ class SoundReading extends DataClass implements Insertable<SoundReading> {
     double? dbMin,
     double? dbMax,
     DateTime? recordedAt,
+    Value<double?> nowDb = const Value.absent(),
   }) => SoundReading(
     id: id ?? this.id,
     sessionId: sessionId.present ? sessionId.value : this.sessionId,
@@ -713,6 +749,7 @@ class SoundReading extends DataClass implements Insertable<SoundReading> {
     dbMin: dbMin ?? this.dbMin,
     dbMax: dbMax ?? this.dbMax,
     recordedAt: recordedAt ?? this.recordedAt,
+    nowDb: nowDb.present ? nowDb.value : this.nowDb,
   );
   SoundReading copyWithCompanion(SoundReadingsCompanion data) {
     return SoundReading(
@@ -727,6 +764,7 @@ class SoundReading extends DataClass implements Insertable<SoundReading> {
       recordedAt: data.recordedAt.present
           ? data.recordedAt.value
           : this.recordedAt,
+      nowDb: data.nowDb.present ? data.nowDb.value : this.nowDb,
     );
   }
 
@@ -741,7 +779,8 @@ class SoundReading extends DataClass implements Insertable<SoundReading> {
           ..write('dbAvg: $dbAvg, ')
           ..write('dbMin: $dbMin, ')
           ..write('dbMax: $dbMax, ')
-          ..write('recordedAt: $recordedAt')
+          ..write('recordedAt: $recordedAt, ')
+          ..write('nowDb: $nowDb')
           ..write(')'))
         .toString();
   }
@@ -757,6 +796,7 @@ class SoundReading extends DataClass implements Insertable<SoundReading> {
     dbMin,
     dbMax,
     recordedAt,
+    nowDb,
   );
   @override
   bool operator ==(Object other) =>
@@ -770,7 +810,8 @@ class SoundReading extends DataClass implements Insertable<SoundReading> {
           other.dbAvg == this.dbAvg &&
           other.dbMin == this.dbMin &&
           other.dbMax == this.dbMax &&
-          other.recordedAt == this.recordedAt);
+          other.recordedAt == this.recordedAt &&
+          other.nowDb == this.nowDb);
 }
 
 class SoundReadingsCompanion extends UpdateCompanion<SoundReading> {
@@ -783,6 +824,7 @@ class SoundReadingsCompanion extends UpdateCompanion<SoundReading> {
   final Value<double> dbMin;
   final Value<double> dbMax;
   final Value<DateTime> recordedAt;
+  final Value<double?> nowDb;
   const SoundReadingsCompanion({
     this.id = const Value.absent(),
     this.sessionId = const Value.absent(),
@@ -793,6 +835,7 @@ class SoundReadingsCompanion extends UpdateCompanion<SoundReading> {
     this.dbMin = const Value.absent(),
     this.dbMax = const Value.absent(),
     this.recordedAt = const Value.absent(),
+    this.nowDb = const Value.absent(),
   });
   SoundReadingsCompanion.insert({
     this.id = const Value.absent(),
@@ -804,6 +847,7 @@ class SoundReadingsCompanion extends UpdateCompanion<SoundReading> {
     required double dbMin,
     required double dbMax,
     required DateTime recordedAt,
+    this.nowDb = const Value.absent(),
   }) : latitude = Value(latitude),
        longitude = Value(longitude),
        accuracyM = Value(accuracyM),
@@ -821,6 +865,7 @@ class SoundReadingsCompanion extends UpdateCompanion<SoundReading> {
     Expression<double>? dbMin,
     Expression<double>? dbMax,
     Expression<DateTime>? recordedAt,
+    Expression<double>? nowDb,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -832,6 +877,7 @@ class SoundReadingsCompanion extends UpdateCompanion<SoundReading> {
       if (dbMin != null) 'db_min': dbMin,
       if (dbMax != null) 'db_max': dbMax,
       if (recordedAt != null) 'recorded_at': recordedAt,
+      if (nowDb != null) 'now_db': nowDb,
     });
   }
 
@@ -845,6 +891,7 @@ class SoundReadingsCompanion extends UpdateCompanion<SoundReading> {
     Value<double>? dbMin,
     Value<double>? dbMax,
     Value<DateTime>? recordedAt,
+    Value<double?>? nowDb,
   }) {
     return SoundReadingsCompanion(
       id: id ?? this.id,
@@ -856,6 +903,7 @@ class SoundReadingsCompanion extends UpdateCompanion<SoundReading> {
       dbMin: dbMin ?? this.dbMin,
       dbMax: dbMax ?? this.dbMax,
       recordedAt: recordedAt ?? this.recordedAt,
+      nowDb: nowDb ?? this.nowDb,
     );
   }
 
@@ -889,6 +937,9 @@ class SoundReadingsCompanion extends UpdateCompanion<SoundReading> {
     if (recordedAt.present) {
       map['recorded_at'] = Variable<DateTime>(recordedAt.value);
     }
+    if (nowDb.present) {
+      map['now_db'] = Variable<double>(nowDb.value);
+    }
     return map;
   }
 
@@ -903,7 +954,8 @@ class SoundReadingsCompanion extends UpdateCompanion<SoundReading> {
           ..write('dbAvg: $dbAvg, ')
           ..write('dbMin: $dbMin, ')
           ..write('dbMax: $dbMax, ')
-          ..write('recordedAt: $recordedAt')
+          ..write('recordedAt: $recordedAt, ')
+          ..write('nowDb: $nowDb')
           ..write(')'))
         .toString();
   }
@@ -2417,6 +2469,7 @@ typedef $$SoundReadingsTableCreateCompanionBuilder =
       required double dbMin,
       required double dbMax,
       required DateTime recordedAt,
+      Value<double?> nowDb,
     });
 typedef $$SoundReadingsTableUpdateCompanionBuilder =
     SoundReadingsCompanion Function({
@@ -2429,6 +2482,7 @@ typedef $$SoundReadingsTableUpdateCompanionBuilder =
       Value<double> dbMin,
       Value<double> dbMax,
       Value<DateTime> recordedAt,
+      Value<double?> nowDb,
     });
 
 final class $$SoundReadingsTableReferences
@@ -2506,6 +2560,11 @@ class $$SoundReadingsTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
+  ColumnFilters<double> get nowDb => $composableBuilder(
+    column: $table.nowDb,
+    builder: (column) => ColumnFilters(column),
+  );
+
   $$WalkSessionsTableFilterComposer get sessionId {
     final $$WalkSessionsTableFilterComposer composer = $composerBuilder(
       composer: this,
@@ -2579,6 +2638,11 @@ class $$SoundReadingsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<double> get nowDb => $composableBuilder(
+    column: $table.nowDb,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   $$WalkSessionsTableOrderingComposer get sessionId {
     final $$WalkSessionsTableOrderingComposer composer = $composerBuilder(
       composer: this,
@@ -2637,6 +2701,9 @@ class $$SoundReadingsTableAnnotationComposer
     column: $table.recordedAt,
     builder: (column) => column,
   );
+
+  GeneratedColumn<double> get nowDb =>
+      $composableBuilder(column: $table.nowDb, builder: (column) => column);
 
   $$WalkSessionsTableAnnotationComposer get sessionId {
     final $$WalkSessionsTableAnnotationComposer composer = $composerBuilder(
@@ -2699,6 +2766,7 @@ class $$SoundReadingsTableTableManager
                 Value<double> dbMin = const Value.absent(),
                 Value<double> dbMax = const Value.absent(),
                 Value<DateTime> recordedAt = const Value.absent(),
+                Value<double?> nowDb = const Value.absent(),
               }) => SoundReadingsCompanion(
                 id: id,
                 sessionId: sessionId,
@@ -2709,6 +2777,7 @@ class $$SoundReadingsTableTableManager
                 dbMin: dbMin,
                 dbMax: dbMax,
                 recordedAt: recordedAt,
+                nowDb: nowDb,
               ),
           createCompanionCallback:
               ({
@@ -2721,6 +2790,7 @@ class $$SoundReadingsTableTableManager
                 required double dbMin,
                 required double dbMax,
                 required DateTime recordedAt,
+                Value<double?> nowDb = const Value.absent(),
               }) => SoundReadingsCompanion.insert(
                 id: id,
                 sessionId: sessionId,
@@ -2731,6 +2801,7 @@ class $$SoundReadingsTableTableManager
                 dbMin: dbMin,
                 dbMax: dbMax,
                 recordedAt: recordedAt,
+                nowDb: nowDb,
               ),
           withReferenceMapper: (p0) => p0
               .map(
