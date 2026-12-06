@@ -9,6 +9,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mobile/core/router/app_router.dart';
 import 'package:mobile/core/theme/motion.dart';
+import 'package:mobile/core/theme/tokens.dart';
 import 'package:mobile/core/theme/widgets/aero_hardware_key.dart';
 import 'package:mobile/core/theme/widgets/aero_orb_button.dart';
 import 'package:mobile/core/theme/widgets/aero_segmented_switch.dart';
@@ -304,6 +305,19 @@ void main() {
     testWidgets('shows PAUSED while a walk is paused', (tester) async {
       await pumpMap(tester, walk: const WalkState(status: WalkStatus.paused));
       expect(find.text('PAUSED'), findsOneWidget);
+    });
+
+    testWidgets('shows an amber VEHICLE while paused at vehicle speed', (
+      tester,
+    ) async {
+      await pumpMap(
+        tester,
+        walk: const WalkState(status: WalkStatus.pausedVehicle),
+      );
+      expect(find.text('VEHICLE'), findsOneWidget);
+      expect(find.text('PAUSED'), findsNothing);
+      final led = tester.widget<AeroStatusLed>(find.byType(AeroStatusLed));
+      expect(led.color, AsfColors.amberPeak);
     });
   });
 
