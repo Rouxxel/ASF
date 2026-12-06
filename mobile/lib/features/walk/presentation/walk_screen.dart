@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/tokens.dart';
 import '../../../core/theme/widgets/aero_background.dart';
+import '../../../core/theme/widgets/aero_faceplate.dart';
 import '../../../core/theme/widgets/aero_lcd_display.dart';
 import '../../../core/theme/widgets/aero_spectrum_visualizer.dart';
 import '../../../core/theme/widgets/aero_toggle.dart';
@@ -223,7 +224,7 @@ class _VisualizerPanel extends ConsumerWidget {
       idle: walk.status != WalkStatus.running,
     );
     final h = height;
-    return DeckFaceplate(
+    return AeroFaceplate(
       child: Column(
         mainAxisSize: h == null ? MainAxisSize.max : MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
