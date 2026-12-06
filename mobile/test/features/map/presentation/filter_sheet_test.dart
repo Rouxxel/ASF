@@ -2,13 +2,16 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mobile/core/theme/asf_theme.dart';
+import 'package:mobile/core/theme/widgets/aero_segmented_switch.dart';
 import 'package:mobile/core/theme/widgets/aero_slider.dart';
 import 'package:mobile/core/theme/widgets/aero_toggle.dart';
 import 'package:mobile/core/theme/widgets/glass_panel.dart';
 import 'package:mobile/features/map/domain/map_filter.dart';
 import 'package:mobile/features/map/presentation/filter_providers.dart';
 import 'package:mobile/features/map/presentation/filter_sheet.dart';
+import 'package:mobile/features/settings/data/settings_repository.dart';
 import 'package:mobile/features/spots/domain/spot_tag.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 Future<ProviderContainer> _pump(
   WidgetTester tester, {
@@ -28,10 +31,93 @@ Future<ProviderContainer> _pump(
       ),
     ),
   );
+  // Let the persisted layer mode load.
+  await tester.pump();
   return container;
 }
 
+MapLayerMode? _layerMode(ProviderContainer container) =>
+    container.read(mapLayerModeProvider).value;
+
 void main() {
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  group('map layers', () {
+    testWidgets('a MAP LAYERS subsection sits above the filters', (
+      tester,
+    ) async {
+      await _pump(tester);
+      expect(find.text('MAP LAYERS'), findsOneWidget);
+      for (final label in ['BOTH', 'HEATMAP', 'DOTS', 'OFF']) {
+        expect(
+          find.descendant(
+            of: find.byKey(FilterSheet.layerSwitchKey),
+            matching: find.text(label),
+          ),
+          findsOneWidget,
+        );
+      }
+      final switchRect = tester.getRect(find.byKey(FilterSheet.layerSwitchKey));
+      final divider = tester.getRect(find.byKey(FilterSheet.layerDividerKey));
+      expect(
+        tester.getRect(find.text('MAP LAYERS')).bottom,
+        lessThanOrEqualTo(switchRect.top),
+      );
+      expect(switchRect.bottom, lessThanOrEqualTo(divider.top));
+      expect(
+        divider.bottom,
+        lessThanOrEqualTo(tester.getRect(find.text('Max loudness')).top),
+      );
+    });
+
+    testWidgets('shows the persisted mode', (tester) async {
+      SharedPreferences.setMockInitialValues({
+        SettingsRepository.mapLayerModeKey: MapLayerMode.dots.name,
+      });
+      await _pump(tester);
+      final toggle = tester.widget<AeroSegmentedSwitch<MapLayerMode>>(
+        find.byKey(FilterSheet.layerSwitchKey),
+      );
+      expect(toggle.value, MapLayerMode.dots);
+    });
+
+    testWidgets('tapping a segment sets and persists the mode', (tester) async {
+      final container = await _pump(tester);
+      expect(_layerMode(container), MapLayerMode.both);
+      for (final mode in [
+        MapLayerMode.off,
+        MapLayerMode.dots,
+        MapLayerMode.heatmap,
+      ]) {
+        await tester.tap(find.byKey(AeroSegmentedSwitch.segmentKey(mode)));
+        await tester.pump();
+        expect(_layerMode(container), mode);
+        final toggle = tester.widget<AeroSegmentedSwitch<MapLayerMode>>(
+          find.byKey(FilterSheet.layerSwitchKey),
+        );
+        expect(toggle.value, mode);
+      }
+      expect(
+        await const SettingsRepository().loadMapLayerMode(),
+        MapLayerMode.heatmap,
+      );
+    });
+
+    testWidgets('Reset leaves the layer mode unchanged', (tester) async {
+      final container = await _pump(tester);
+      await tester.tap(
+        find.byKey(AeroSegmentedSwitch.segmentKey(MapLayerMode.dots)),
+      );
+      container.read(mapFilterProvider.notifier).toggleWindow(TimeWindow.night);
+      await tester.pump();
+
+      await tester.tap(find.byKey(const Key('filter-reset')));
+      await tester.pump();
+      expect(container.read(mapFilterProvider), MapFilter());
+      expect(_layerMode(container), MapLayerMode.dots);
+    });
+  });
+
   testWidgets('slider updates maxDb and the top end means off', (tester) async {
     final container = await _pump(tester);
     expect(find.text('Off'), findsOneWidget);
@@ -152,7 +238,11 @@ void main() {
       final container = await _pump(tester, size: size);
       expect(tester.takeException(), isNull);
 
-      // Long state: every pill on and a numeric limit.
+      // Long state: every pill on, a numeric limit and the longest layer
+      // label lit.
+      await tester.tap(
+        find.byKey(AeroSegmentedSwitch.segmentKey(MapLayerMode.heatmap)),
+      );
       final notifier = container.read(mapFilterProvider.notifier)
         ..setMaxDb(100 - 1);
       for (final window in TimeWindow.values) {
@@ -170,6 +260,7 @@ void main() {
       await tester.tap(reset);
       await tester.pump();
       expect(container.read(mapFilterProvider), MapFilter());
+      expect(_layerMode(container), MapLayerMode.heatmap);
       expect(tester.takeException(), isNull);
     });
 
