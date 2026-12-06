@@ -27,8 +27,11 @@ import 'pin_controller.dart';
 /// Obsidian Aero layout: hardware header, backdrop, LCD `NOW` and `LEQ` dB
 /// readouts (LEQ is the saved value), tag toggle pills with the custom tag
 /// and notes in recessed wells, and a chrome-framed photo thumbnail, each on
-/// a brushed gunmetal faceplate like the Walk deck, then a gel save button. Wide landscape boxes
-/// split into two scrolling columns.
+/// a brushed gunmetal faceplate like the Walk deck, then a full-width
+/// `SAVE SPOT` hardware key on its own faceplate (like the deck `START` key).
+/// It stays inert until the first reading arrives and while saving. Wide
+/// landscape boxes split into two scrolling columns, with the save key at the
+/// bottom of the left one.
 class QuickPinScreen extends ConsumerStatefulWidget {
   const QuickPinScreen({super.key});
 
@@ -40,6 +43,9 @@ class QuickPinScreen extends ConsumerStatefulWidget {
 
   /// Key of the chrome frame around the photo thumbnail.
   static const Key photoFrameKey = ValueKey('quickPin.photoFrame');
+
+  /// Key of the full-width `SAVE SPOT` hardware key.
+  static const Key saveKey = ValueKey('quickPin.save');
 
   @override
   ConsumerState<QuickPinScreen> createState() => _QuickPinScreenState();
@@ -97,17 +103,14 @@ class _QuickPinScreenState extends ConsumerState<QuickPinScreen> {
       paths: paths,
     );
     final error = state.error == null ? null : _ErrorStrip(_message(state));
-    final save = Center(
-      child: GelButton(
-        onPressed: state.canSave && !state.isCapturingPhoto
+    final save = AeroFaceplate(
+      child: AeroHardwareKey(
+        key: QuickPinScreen.saveKey,
+        icon: Icons.push_pin,
+        label: state.isSaving ? 'SAVING' : 'SAVE SPOT',
+        onPressed: state.canSave && live && !state.isCapturingPhoto
             ? () => controller.save(notes: _notes.text)
             : null,
-        child: Text(
-          state.isSaving ? 'Saving...' : 'Save spot',
-          maxLines: 1,
-          softWrap: false,
-          overflow: TextOverflow.ellipsis,
-        ),
       ),
     );
 

@@ -11,8 +11,10 @@ import 'package:mobile/core/theme/motion.dart';
 import 'package:mobile/core/theme/tokens.dart';
 import 'package:mobile/core/theme/widgets/aero_background.dart';
 import 'package:mobile/core/theme/widgets/aero_faceplate.dart';
+import 'package:mobile/core/theme/widgets/aero_hardware_key.dart';
 import 'package:mobile/core/theme/widgets/aero_toggle.dart';
 import 'package:mobile/core/theme/widgets/aero_top_bar.dart';
+import 'package:mobile/core/theme/widgets/gel_button.dart';
 import 'package:mobile/core/theme/widgets/glass_panel.dart';
 import 'package:mobile/features/sensing/data/audio_level_service.dart';
 import 'package:mobile/features/sensing/data/audio_providers.dart';
@@ -93,8 +95,12 @@ LocationResult fix(double accuracy) => LocationResult.success(
 class FakeRepo implements SpotRepository {
   final List<Spot> created = [];
 
+  /// When set, [create] waits for it so tests can see the saving state.
+  Completer<void>? gate;
+
   @override
   Future<Spot> create(Spot spot) async {
+    await gate?.future;
     final stored = Spot(
       id: created.length + 1,
       title: spot.title,
@@ -372,7 +378,7 @@ void main() {
       setSurface(tester, const Size(640, 1200));
       await pump(tester);
 
-      expect(find.byType(AeroFaceplate), findsNWidgets(3));
+      expect(find.byType(AeroFaceplate), findsNWidgets(4));
       expect(find.byType(GlassPanel), findsNothing);
       Finder onPlate(Finder f) =>
           find.ancestor(of: f, matching: find.byType(AeroFaceplate));
@@ -443,7 +449,7 @@ void main() {
                 .byKey(const Key('pin-error'))
                 .evaluate()
                 .isNotEmpty;
-            sawSave |= find.text('Save spot').evaluate().isNotEmpty;
+            sawSave |= find.text('SAVE SPOT').evaluate().isNotEmpty;
             expect(tester.takeException(), isNull);
             await tester.drag(lists.at(i), const Offset(0, -150));
             await tester.pump();
@@ -486,7 +492,7 @@ void main() {
       await tester.tap(find.text('Study'));
       await tester.pump();
       await tester.enterText(find.widgetWithText(TextField, 'Notes'), 'Hush');
-      await tester.tap(find.text('Save spot'));
+      await tester.tap(find.text('SAVE SPOT'));
       await tester.pump();
       await tester.pump();
 
@@ -535,7 +541,7 @@ void main() {
       nowDb.add(90);
       await tester.pump();
       await tester.pump();
-      await tester.tap(find.text('Save spot'));
+      await tester.tap(find.text('SAVE SPOT'));
       await tester.pump();
       await tester.pump();
       expect(repo.created.single.dbAvg, closeTo(47.5, 1e-9));
@@ -568,7 +574,7 @@ void main() {
       location.result = fix(40);
       await pump(tester);
 
-      await tester.tap(find.text('Save spot'));
+      await tester.tap(find.text('SAVE SPOT'));
       await tester.pump();
       await tester.pump();
 
@@ -584,12 +590,109 @@ void main() {
         find.widgetWithText(TextField, 'Custom tag'),
         'Breezy Bench',
       );
-      await tester.tap(find.text('Save spot'));
+      await tester.tap(find.text('SAVE SPOT'));
       await tester.pump();
       await tester.pump();
 
       expect(repo.created.single.tag, const SpotTag('Breezy Bench'));
       expect(repo.created.single.photoPath, isNull);
+    });
+
+    Finder saveKeyFinder() => find.byKey(QuickPinScreen.saveKey);
+
+    AeroHardwareKey saveKey(WidgetTester tester) =>
+        tester.widget<AeroHardwareKey>(saveKeyFinder());
+
+    for (final size in const [Size(320, 640), Size(640, 320)]) {
+      testWidgets('save is a full-width hardware key on its own faceplate at '
+          '${size.width.toInt()}x${size.height.toInt()}', (tester) async {
+        setSurface(tester, size);
+        await pump(tester);
+        await tester.scrollUntilVisible(
+          saveKeyFinder(),
+          100,
+          scrollable: find.byType(Scrollable).first,
+        );
+
+        final key = saveKey(tester);
+        expect(key.label, 'SAVE SPOT');
+        expect(key.icon, Icons.push_pin);
+        expect(key.ledColor, AsfColors.crimsonPulse);
+        expect(key.onPressed, isNotNull);
+        expect(find.byType(GelButton), findsOneWidget); // photo button only
+
+        final plate = find.ancestor(
+          of: saveKeyFinder(),
+          matching: find.byType(AeroFaceplate),
+        );
+        expect(plate, findsOneWidget);
+        expect(
+          find.descendant(of: plate, matching: find.byType(AeroHardwareKey)),
+          findsOneWidget,
+        );
+
+        // The key fills the faceplate, and the faceplate fills its column
+        // (the only one in portrait, the left one in landscape) minus the
+        // list padding.
+        final plateRect = tester.getRect(plate);
+        final keyRect = tester.getRect(saveKeyFinder());
+        expect(plateRect.width - keyRect.width, lessThanOrEqualTo(40));
+        final list = find.ancestor(
+          of: saveKeyFinder(),
+          matching: find.byType(ListView),
+        );
+        final listRect = tester.getRect(list);
+        final wide = size.width > size.height;
+        expect(plateRect.left, listRect.left + 16);
+        expect(plateRect.width, listRect.width - (wide ? 24 : 32));
+        if (wide) expect(listRect.left, 0); // left column
+        expect(tester.takeException(), isNull);
+      });
+    }
+
+    testWidgets('save key is inert before the first reading', (tester) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            ...overrides(),
+            aeroMotionEnabledProvider.overrideWithValue(false),
+          ],
+          child: MaterialApp(theme: asfTheme(), home: const QuickPinScreen()),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(saveKey(tester).onPressed, isNull);
+
+      await tester.tap(saveKeyFinder(), warnIfMissed: false);
+      await tester.pump();
+      expect(location.calls, 0);
+      expect(repo.created, isEmpty);
+
+      audio.controller.add(stats);
+      await tester.pump();
+      await tester.pump();
+      expect(saveKey(tester).onPressed, isNotNull);
+    });
+
+    testWidgets('save key is inert while saving, then the spot is saved', (
+      tester,
+    ) async {
+      repo.gate = Completer<void>();
+      await pump(tester);
+
+      await tester.tap(saveKeyFinder());
+      await tester.pump();
+      await tester.pump();
+      expect(saveKey(tester).label, 'SAVING');
+      expect(saveKey(tester).onPressed, isNull);
+
+      await tester.tap(saveKeyFinder(), warnIfMissed: false);
+      repo.gate!.complete();
+      await tester.pump();
+      await tester.pump();
+      expect(repo.created, hasLength(1));
+      expect(find.text('Spot saved'), findsOneWidget);
     });
   });
 }
