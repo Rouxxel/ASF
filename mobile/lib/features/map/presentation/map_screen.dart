@@ -75,24 +75,38 @@ class _MapScreenState extends ConsumerState<MapScreen> {
             ),
             children: _buildLayers(),
           ),
-          const Positioned(right: 8, bottom: 96, child: _Attribution()),
-          Positioned(
-            right: 16,
-            bottom: 140,
-            child: GelButton(
-              onPressed: _locate,
-              padding: const EdgeInsets.all(12),
-              child: const Icon(
-                Icons.my_location,
-                semanticLabel: 'Center on me',
+          Align(
+            alignment: Alignment.bottomCenter,
+            child: SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: GelButton(
+                        onPressed: _locate,
+                        padding: const EdgeInsets.all(12),
+                        child: const Icon(
+                          Icons.my_location,
+                          semanticLabel: 'Center on me',
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    const Align(
+                      alignment: Alignment.centerRight,
+                      child: _Attribution(),
+                    ),
+                    const SizedBox(height: 8),
+                    const _ActionBar(),
+                  ],
+                ),
               ),
             ),
-          ),
-          const Positioned(
-            left: 16,
-            right: 16,
-            bottom: 16,
-            child: _ActionBar(),
           ),
         ],
       ),
@@ -173,43 +187,63 @@ class _ActionBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return GlassPanel(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+      padding: const EdgeInsets.all(8),
       child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Flexible(
-            child: GelButton(
-              key: const ValueKey('action-Filters'),
-              onPressed: () => showFilterSheet(context),
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
-              child: const Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.tune, size: 20),
-                  Text('Filters', style: TextStyle(fontSize: 11)),
-                ],
-              ),
-            ),
+          _ActionButton(
+            label: 'Filters',
+            icon: Icons.tune,
+            onPressed: () => showFilterSheet(context),
           ),
-          for (final (label, route, icon) in _actions)
-            Flexible(
-              child: GelButton(
-                key: ValueKey('action-$label'),
-                onPressed: () => context.push(route),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 8,
-                  vertical: 10,
-                ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(icon, size: 20),
-                    Text(label, style: const TextStyle(fontSize: 11)),
-                  ],
-                ),
-              ),
+          for (final (label, route, icon) in _actions) ...[
+            const SizedBox(width: 6),
+            _ActionButton(
+              label: label,
+              icon: icon,
+              onPressed: () => context.push(route),
             ),
+          ],
         ],
+      ),
+    );
+  }
+}
+
+/// One equal-width pill; the label stays on a single line and scales down
+/// instead of wrapping.
+class _ActionButton extends StatelessWidget {
+  const _ActionButton({
+    required this.label,
+    required this.icon,
+    required this.onPressed,
+  });
+
+  final String label;
+  final IconData icon;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return Expanded(
+      child: GelButton(
+        key: ValueKey('action-$label'),
+        onPressed: onPressed,
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 20),
+              Text(
+                label,
+                maxLines: 1,
+                softWrap: false,
+                style: const TextStyle(fontSize: 11),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

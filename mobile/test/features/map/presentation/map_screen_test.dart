@@ -152,4 +152,28 @@ void main() {
     await tester.pump();
     expect(find.text('Turn on location services.'), findsOneWidget);
   });
+
+  testWidgets('action buttons share one width on a narrow, scaled screen', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    await pumpMap(tester);
+    expect(tester.takeException(), isNull);
+    final widths = {
+      for (final label in [
+        'Filters',
+        'Walk',
+        'Pin',
+        'Scan',
+        'Storage',
+        'Settings',
+      ])
+        tester.getSize(find.byKey(ValueKey('action-$label'))).width,
+    };
+    expect(widths, hasLength(1));
+  });
 }
