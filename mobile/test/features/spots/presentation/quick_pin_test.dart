@@ -8,9 +8,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:mobile/core/services/app_paths.dart';
 import 'package:mobile/core/theme/asf_theme.dart';
 import 'package:mobile/core/theme/motion.dart';
+import 'package:mobile/core/theme/tokens.dart';
 import 'package:mobile/core/theme/widgets/aero_background.dart';
+import 'package:mobile/core/theme/widgets/aero_faceplate.dart';
 import 'package:mobile/core/theme/widgets/aero_toggle.dart';
 import 'package:mobile/core/theme/widgets/aero_top_bar.dart';
+import 'package:mobile/core/theme/widgets/glass_panel.dart';
 import 'package:mobile/features/sensing/data/audio_level_service.dart';
 import 'package:mobile/features/sensing/data/audio_providers.dart';
 import 'package:mobile/features/sensing/data/location_providers.dart';
@@ -361,6 +364,41 @@ void main() {
       );
       expect(find.byType(AeroToggle), findsNWidgets(SpotTag.presets.length));
       expect(find.byType(ChoiceChip), findsNothing);
+    });
+
+    testWidgets('readout, tag and photo sit on faceplates; fields in wells', (
+      tester,
+    ) async {
+      setSurface(tester, const Size(640, 1200));
+      await pump(tester);
+
+      expect(find.byType(AeroFaceplate), findsNWidgets(3));
+      expect(find.byType(GlassPanel), findsNothing);
+      Finder onPlate(Finder f) =>
+          find.ancestor(of: f, matching: find.byType(AeroFaceplate));
+      expect(onPlate(find.byKey(QuickPinScreen.nowKey)), findsOneWidget);
+      expect(onPlate(find.byKey(QuickPinScreen.levelKey)), findsOneWidget);
+      expect(onPlate(find.text('TAG')), findsOneWidget);
+      expect(onPlate(find.text('PHOTO')), findsOneWidget);
+
+      for (final label in ['Custom tag', 'Notes']) {
+        final field = find.widgetWithText(TextField, label);
+        expect(onPlate(field), findsOneWidget);
+        final well = find.ancestor(
+          of: field,
+          matching: find.byWidgetPredicate(
+            (w) =>
+                w is DecoratedBox &&
+                w.decoration is BoxDecoration &&
+                (w.decoration as BoxDecoration).gradient ==
+                    AsfGradients.vfdWell,
+          ),
+        );
+        expect(well, findsOneWidget, reason: label);
+        final text = tester.widget<TextField>(field);
+        expect(text.style?.color, AsfColors.textPrimary);
+        expect(text.decoration?.labelStyle?.color, AsfColors.textMuted);
+      }
     });
 
     for (final size in const [Size(320, 640), Size(640, 320)]) {

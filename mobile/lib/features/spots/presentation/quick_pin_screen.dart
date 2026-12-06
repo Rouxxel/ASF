@@ -8,6 +8,7 @@ import '../../../core/router/app_router.dart';
 import '../../../core/services/app_paths.dart';
 import '../../../core/theme/tokens.dart';
 import '../../../core/theme/widgets/aero_background.dart';
+import '../../../core/theme/widgets/aero_faceplate.dart';
 import '../../../core/theme/widgets/aero_hardware_key.dart';
 import '../../../core/theme/widgets/aero_lcd_display.dart';
 import '../../../core/theme/widgets/aero_toggle.dart';
@@ -24,8 +25,9 @@ import 'pin_controller.dart';
 /// optional photo.
 ///
 /// Obsidian Aero layout: hardware header, backdrop, LCD `NOW` and `LEQ` dB
-/// readouts (LEQ is the saved value), tag toggle pills and notes on glass, a
-/// chrome-framed photo thumbnail and a gel save button. Wide landscape boxes
+/// readouts (LEQ is the saved value), tag toggle pills with the custom tag
+/// and notes in recessed wells, and a chrome-framed photo thumbnail, each on
+/// a brushed gunmetal faceplate like the Walk deck, then a gel save button. Wide landscape boxes
 /// split into two scrolling columns.
 class QuickPinScreen extends ConsumerStatefulWidget {
   const QuickPinScreen({super.key});
@@ -207,7 +209,8 @@ class _QuickPinScreenState extends ConsumerState<QuickPinScreen> {
   }
 }
 
-/// LCD `NOW` and `LEQ` readouts with a hint that LEQ is the saved value.
+/// Faceplate with the LCD `NOW` and `LEQ` readouts and a hint that LEQ is
+/// the saved value.
 ///
 /// The glow of each follows its level band. The readouts share a row when
 /// there is room ([sideBySideWidth]) and stack otherwise. Only this widget
@@ -247,37 +250,41 @@ class _LevelReadout extends ConsumerWidget {
       ref.watch(liveNowDbProvider).value,
     );
     final leq = _lcd(QuickPinScreen.levelKey, 'LEQ', state.stats?.leq);
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        LayoutBuilder(
-          builder: (context, constraints) {
-            if (constraints.maxWidth >= sideBySideWidth) {
-              return Row(
-                children: [
-                  Expanded(child: now),
-                  const SizedBox(width: 8),
-                  Expanded(child: leq),
-                ],
+    return AeroFaceplate(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          LayoutBuilder(
+            builder: (context, constraints) {
+              if (constraints.maxWidth >= sideBySideWidth) {
+                return Row(
+                  children: [
+                    Expanded(child: now),
+                    const SizedBox(width: 8),
+                    Expanded(child: leq),
+                  ],
+                );
+              }
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [now, const SizedBox(height: 8), leq],
               );
-            }
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [now, const SizedBox(height: 8), leq],
-            );
-          },
-        ),
-        const SizedBox(height: 6),
-        Text(
-          'Saved value: LEQ (4 s average)',
-          maxLines: 1,
-          softWrap: false,
-          overflow: TextOverflow.ellipsis,
-          style: Theme.of(context).textTheme.bodySmall
-              ?.copyWith(color: AsfColors.textMuted, shadows: AsfShadows.text),
-        ),
-      ],
+            },
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Saved value: LEQ (4 s average)',
+            maxLines: 1,
+            softWrap: false,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: AsfColors.textMuted,
+              shadows: AsfShadows.text,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -304,7 +311,7 @@ class _SectionLabel extends StatelessWidget {
   }
 }
 
-/// Glass panel with the preset tag pills, the custom tag and the notes.
+/// Faceplate with the preset tag pills, the custom tag and the notes.
 class _TagPanel extends StatelessWidget {
   const _TagPanel({
     required this.state,
@@ -320,7 +327,7 @@ class _TagPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GlassPanel(
+    return AeroFaceplate(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -342,18 +349,16 @@ class _TagPanel extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 12),
-          TextField(
+          _RecessedField(
             controller: customTag,
-            decoration: InputDecoration(
-              labelText: 'Custom tag',
-              hintText: SpotTag.suggestedLabels.first,
-            ),
+            label: 'Custom tag',
+            hint: SpotTag.suggestedLabels.first,
             onChanged: (text) => controller.selectTag(SpotTag.parse(text)),
           ),
           const SizedBox(height: 8),
-          TextField(
+          _RecessedField(
             controller: notes,
-            decoration: const InputDecoration(labelText: 'Notes'),
+            label: 'Notes',
             minLines: 2,
             maxLines: 4,
             textCapitalization: TextCapitalization.sentences,
@@ -364,7 +369,7 @@ class _TagPanel extends StatelessWidget {
   }
 }
 
-/// Glass panel with the optional photo: a chrome-framed thumbnail once taken,
+/// Faceplate with the optional photo: a chrome-framed thumbnail once taken,
 /// a gel capture button and a remove key.
 class _PhotoPanel extends StatelessWidget {
   const _PhotoPanel({
@@ -382,7 +387,7 @@ class _PhotoPanel extends StatelessWidget {
     final photoPath = state.photoPath;
     final hasPhoto = photoPath != null;
     final busy = state.isCapturingPhoto || state.isSaving;
-    return GlassPanel(
+    return AeroFaceplate(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -420,6 +425,70 @@ class _PhotoPanel extends StatelessWidget {
             ],
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Text field set into a recessed dark well (the LCD well fill) so its label,
+/// hint and text read clearly on the brushed faceplate.
+class _RecessedField extends StatelessWidget {
+  const _RecessedField({
+    required this.controller,
+    required this.label,
+    this.hint,
+    this.onChanged,
+    this.minLines,
+    this.maxLines = 1,
+    this.textCapitalization = TextCapitalization.none,
+  });
+
+  final TextEditingController controller;
+  final String label;
+  final String? hint;
+  final ValueChanged<String>? onChanged;
+  final int? minLines;
+  final int? maxLines;
+  final TextCapitalization textCapitalization;
+
+  static const BorderRadius _radius = BorderRadius.all(Radius.circular(10));
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: AsfGradients.vfdWell,
+        borderRadius: _radius,
+        border: Border.all(color: AsfColors.chromeDark),
+      ),
+      child: ClipRRect(
+        borderRadius: _radius,
+        child: TextField(
+          controller: controller,
+          onChanged: onChanged,
+          minLines: minLines,
+          maxLines: maxLines,
+          textCapitalization: textCapitalization,
+          cursorColor: AsfColors.crimsonPulse,
+          style: Theme.of(context).textTheme.bodyLarge
+              ?.copyWith(color: AsfColors.textPrimary),
+          decoration: InputDecoration(
+            labelText: label,
+            hintText: hint,
+            labelStyle: const TextStyle(color: AsfColors.textMuted),
+            floatingLabelStyle: const TextStyle(color: AsfColors.textMuted),
+            hintStyle: TextStyle(
+              color: AsfColors.textMuted.withValues(alpha: 0.6),
+            ),
+            filled: false,
+            contentPadding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+            border: InputBorder.none,
+            enabledBorder: InputBorder.none,
+            focusedBorder: const UnderlineInputBorder(
+              borderSide: BorderSide(color: AsfColors.crimsonPulse, width: 2),
+            ),
+          ),
+        ),
       ),
     );
   }
