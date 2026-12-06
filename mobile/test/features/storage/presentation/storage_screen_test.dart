@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -14,8 +15,10 @@ import 'package:mobile/features/settings/data/settings_repository.dart';
 import 'package:mobile/features/spots/data/spot_providers.dart';
 import 'package:mobile/features/spots/data/spot_repository.dart';
 import 'package:mobile/features/spots/domain/spot.dart';
+import 'package:mobile/features/storage/data/storage_actions.dart';
 import 'package:mobile/features/storage/data/storage_usage.dart';
 import 'package:mobile/features/storage/presentation/storage_screen.dart';
+import 'package:mobile/features/walk/presentation/walk_controller.dart';
 import 'package:path/path.dart' as p;
 
 class _FixedThreshold extends StorageThresholdNotifier {
@@ -23,6 +26,25 @@ class _FixedThreshold extends StorageThresholdNotifier {
   final int value;
   @override
   Future<int> build() async => value;
+}
+
+class _ActiveWalk extends WalkController {
+  @override
+  WalkState build() => const WalkState(status: WalkStatus.running);
+}
+
+/// Records calls instead of deleting anything.
+class _RecordingActions implements StorageActions {
+  final List<String> calls = [];
+
+  @override
+  Future<void> deleteWalkData() async => calls.add('walks');
+
+  @override
+  Future<void> deleteScans() async => calls.add('scans');
+
+  @override
+  Future<void> deleteAllData() async => calls.add('all');
 }
 
 void main() {
@@ -75,7 +97,13 @@ void main() {
     }
   }
 
-  Future<void> pump(WidgetTester tester, int threshold) async {
+  Future<void> pump(
+    WidgetTester tester,
+    int threshold, {
+    bool liveCounts = false,
+    StorageActions? actions,
+    bool walkActive = false,
+  }) async {
     final container = ProviderContainer(
       overrides: [
         spotRepositoryProvider.overrideWith((ref) async => repo),
@@ -85,9 +113,16 @@ void main() {
           return calculateStorageUsage(
             spots,
             AppPaths(tmp.path),
-            counts: const WalkDataCounts(walks: 3, readings: 120),
+            counts: liveCounts
+                ? await countWalkData(database)
+                : const WalkDataCounts(walks: 3, readings: 120),
           );
         }),
+        storageActionsProvider.overrideWith(
+          (ref) async =>
+              actions ?? StorageActions(database, AppPaths(tmp.path)),
+        ),
+        if (walkActive) walkControllerProvider.overrideWith(_ActiveWalk.new),
         storageThresholdBytesProvider.overrideWith(
           () => _FixedThreshold(threshold),
         ),
@@ -218,6 +253,194 @@ void main() {
     expect(find.text('OVER LIMIT'), findsOneWidget);
   });
 
+  Future<void> seedWalk(WidgetTester tester) {
+    return tester.runAsync(() async {
+      final walk = await database
+          .into(database.walkSessions)
+          .insert(
+            db.WalkSessionsCompanion.insert(startedAt: DateTime(2025, 1, 1)),
+          );
+      for (var i = 0; i < 2; i++) {
+        await database
+            .into(database.soundReadings)
+            .insert(
+              db.SoundReadingsCompanion.insert(
+                sessionId: Value(walk),
+                latitude: 1,
+                longitude: 2,
+                accuracyM: 5,
+                dbAvg: 50,
+                dbMin: 40,
+                dbMax: 60,
+                recordedAt: DateTime(2025, 1, 1, 10, i),
+              ),
+            );
+      }
+    });
+  }
+
+  Future<void> tapDataKey(WidgetTester tester, String key) async {
+    await tester.scrollUntilVisible(find.byKey(Key(key)), 100);
+    await tester.pump();
+    await tester.tap(find.byKey(Key(key)));
+  }
+
+  Future<int> walkCount(WidgetTester tester) async => (await tester.runAsync(
+    () async => (await database.select(database.walkSessions).get()).length,
+  ))!;
+
+  testWidgets('DATA section shows the three delete keys', (tester) async {
+    await pump(tester, 1024 * 1024);
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('storage_data_section')),
+      100,
+    );
+    await tester.pump();
+    expect(find.text('DATA'), findsOneWidget);
+    expect(find.byKey(const Key('storage_data_section')), findsOneWidget);
+    expect(find.text('DELETE WALKS'), findsOneWidget);
+    expect(find.text('DELETE SCANS'), findsOneWidget);
+    expect(find.text('DELETE ALL'), findsOneWidget);
+  });
+
+  for (final (key, title, call) in const [
+    ('storage_delete_walks', 'Delete walk data?', 'walks'),
+    ('storage_delete_scans', 'Delete all 3D scans?', 'scans'),
+    ('storage_delete_all', 'Delete all data?', 'all'),
+  ]) {
+    testWidgets('$call: cancel does nothing, confirm runs the action', (
+      tester,
+    ) async {
+      final actions = _RecordingActions();
+      await pump(tester, 1024 * 1024, actions: actions);
+
+      await tapDataKey(tester, key);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text(title), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pump(const Duration(milliseconds: 300));
+      await settle(tester);
+      expect(find.text(title), findsNothing);
+      expect(actions.calls, isEmpty);
+
+      await tapDataKey(tester, key);
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.text('Delete'));
+      await tester.pump(const Duration(milliseconds: 300));
+      await settle(tester);
+      expect(actions.calls, [call]);
+    });
+  }
+
+  testWidgets('walk dialog states the walk and reading counts', (tester) async {
+    await seedWalk(tester);
+    await pump(tester, 1024 * 1024, liveCounts: true);
+    await tapDataKey(tester, 'storage_delete_walks');
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(
+      find.textContaining('All 1 walk and 2 sound readings'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('cancel keeps the walk data and the numbers', (tester) async {
+    await seedWalk(tester);
+    await pump(tester, 1024 * 1024, liveCounts: true);
+    expect(find.text('1 walk \u00B7 2 readings'), findsOneWidget);
+
+    await tapDataKey(tester, 'storage_delete_walks');
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text('Cancel'));
+    await tester.pump(const Duration(milliseconds: 300));
+    await settle(tester);
+
+    expect(await walkCount(tester), 1);
+    expect(find.text('1 walk \u00B7 2 readings'), findsOneWidget);
+  });
+
+  testWidgets('confirming delete walks clears the data and updates usage', (
+    tester,
+  ) async {
+    await seedWalk(tester);
+    await pump(tester, 1024 * 1024, liveCounts: true);
+
+    await tapDataKey(tester, 'storage_delete_walks');
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text('Delete'));
+    await tester.pump(const Duration(milliseconds: 300));
+    await settle(tester);
+
+    expect(await walkCount(tester), 0);
+    expect(find.text('0 walks \u00B7 0 readings'), findsOneWidget);
+    expect(find.text('Walk data deleted'), findsOneWidget);
+  });
+
+  testWidgets('confirming delete scans removes the scan list entries', (
+    tester,
+  ) async {
+    final spot = await seed(tester, 2048);
+    await pump(tester, 1024 * 1024);
+    expect(find.text('Library'), findsOneWidget);
+
+    await tapDataKey(tester, 'storage_delete_scans');
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text('Delete'));
+    await tester.pump(const Duration(milliseconds: 300));
+    await settle(tester);
+
+    final after = (await tester.runAsync(() => repo.getById(spot.id!)))!;
+    expect(after.glbPath, isNull);
+    expect(find.text('No scans stored.'), findsOneWidget);
+    expect(find.text('3D scans deleted'), findsOneWidget);
+  });
+
+  testWidgets('confirming delete all removes spots and walk data', (
+    tester,
+  ) async {
+    final spot = await seed(tester, 2048);
+    await seedWalk(tester);
+    await pump(tester, 1024 * 1024, liveCounts: true);
+
+    await tapDataKey(tester, 'storage_delete_all');
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text('Delete'));
+    await tester.pump(const Duration(milliseconds: 300));
+    await settle(tester);
+
+    expect(await tester.runAsync(() => repo.getById(spot.id!)), isNull);
+    expect(await walkCount(tester), 0);
+    expect(File('${tmp.path}/scan.glb').existsSync(), isFalse);
+    expect(find.text('0 walks \u00B7 0 readings'), findsOneWidget);
+    expect(find.text('No scans stored.'), findsOneWidget);
+  });
+
+  for (final key in const ['storage_delete_walks', 'storage_delete_all']) {
+    testWidgets('$key is blocked while a walk is active', (tester) async {
+      final actions = _RecordingActions();
+      await pump(tester, 1024 * 1024, actions: actions, walkActive: true);
+
+      await tapDataKey(tester, key);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text(walkActiveMessage), findsOneWidget);
+      expect(find.text('Delete'), findsNothing);
+      expect(actions.calls, isEmpty);
+    });
+  }
+
+  testWidgets('delete scans still works while a walk is active', (
+    tester,
+  ) async {
+    final actions = _RecordingActions();
+    await pump(tester, 1024 * 1024, actions: actions, walkActive: true);
+
+    await tapDataKey(tester, 'storage_delete_scans');
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text('Delete'));
+    await tester.pump(const Duration(milliseconds: 300));
+    await settle(tester);
+    expect(actions.calls, ['scans']);
+  });
+
   for (final size in const [Size(320, 640), Size(640, 320)]) {
     testWidgets('no overflow at ${size.width.toInt()}x${size.height.toInt()} '
         'with 1.3x text', (tester) async {
@@ -256,6 +479,20 @@ void main() {
       expect(tester.takeException(), isNull);
       await tester.tap(find.text('Cancel'));
       await tester.pump(const Duration(milliseconds: 300));
+      expect(tester.takeException(), isNull);
+
+      for (final key in const [
+        'storage_delete_walks',
+        'storage_delete_scans',
+        'storage_delete_all',
+      ]) {
+        await tapDataKey(tester, key);
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.text('Delete'), findsOneWidget, reason: key);
+        expect(tester.takeException(), isNull, reason: key);
+        await tester.tap(find.text('Cancel'));
+        await tester.pump(const Duration(milliseconds: 300));
+      }
       expect(tester.takeException(), isNull);
     });
   }
