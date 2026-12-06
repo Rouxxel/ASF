@@ -283,7 +283,8 @@ void main() {
   group('NOW level', () {
     double tenLog10(double x) => 10 * math.log(x) / math.ln10;
 
-    test('Fast weighting: seeds, then follows the 125 ms formula', () {
+    test('NOW weighting: seeds, then follows the 50 ms formula', () {
+      expect(kNowTimeConstant, const Duration(milliseconds: 50));
       final meter = FastLevelMeter();
       expect(meter.level, isNull);
       expect(meter.add(t0, 60), closeTo(60, 1e-9));
@@ -293,7 +294,7 @@ void main() {
         80,
         duration: const Duration(milliseconds: 25),
       );
-      final decay = math.exp(-0.025 / 0.125);
+      final decay = math.exp(-0.025 / 0.050);
       expect(next, closeTo(tenLog10(1e6 * decay + 1e8 * (1 - decay)), 1e-9));
 
       meter.reset();
@@ -301,8 +302,8 @@ void main() {
       expect(meter.add(t0, double.negativeInfinity), double.negativeInfinity);
     });
 
-    test('a snap drops at least 20 dB within 0.5 s while LEQ stays '
-        'elevated', () async {
+    test('after a snap NOW drops at least 40 dB from its peak within 0.5 s '
+        'while LEQ stays elevated', () async {
       final source = ListSource();
       final service = AudioLevelService(
         source: source,
@@ -337,9 +338,9 @@ void main() {
       expect(peak, greaterThan(80));
       final after = now.last!;
       expect(t.difference(snapAt), const Duration(milliseconds: 500));
-      expect(90 - after, greaterThanOrEqualTo(20));
-      // Pure Fast decay: 10 * log10(e^-4) = -17.37 dB over 0.5 s.
-      expect(peak - after, closeTo(4 * 10 / math.ln10, 1e-9));
+      expect(peak - after, greaterThanOrEqualTo(40));
+      // 0.5 s of silence is 10 time constants: 10 * log10(e^-10) = -43.43 dB.
+      expect(peak - after, closeTo(10 * 10 / math.ln10, 1e-9));
       expect(stats.last.leq, greaterThan(70));
       await service.dispose();
     });
@@ -368,7 +369,7 @@ void main() {
       await pumpEventQueue();
 
       expect(now.first, closeTo(90.30899869919435, 1e-9));
-      expect(now.first! - now.last!, closeTo(4 * 10 / math.ln10, 1e-9));
+      expect(now.first! - now.last!, closeTo(10 * 10 / math.ln10, 1e-9));
       await service.dispose();
     });
 

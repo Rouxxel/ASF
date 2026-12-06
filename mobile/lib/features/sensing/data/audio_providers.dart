@@ -33,7 +33,7 @@ final liveNowUpdateIntervalProvider = Provider<Duration>(
   (ref) => const Duration(milliseconds: 100),
 );
 
-/// Instant calibrated "Fast" level in dB from [AudioLevelService.nowDb],
+/// Instant calibrated level in dB from [AudioLevelService.nowDb],
 /// throttled to [liveNowUpdateIntervalProvider] for the UI.
 ///
 /// The value is null when measurement stops and negative infinity while

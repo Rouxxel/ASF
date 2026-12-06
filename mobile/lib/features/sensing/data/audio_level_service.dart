@@ -82,9 +82,19 @@ class PcmAudioLevelSource implements AudioLevelSource {
   });
 }
 
-/// Instant sound level with the standard sound-level-meter "Fast" time
-/// weighting: an exponential average of energy with a [timeConstant] of
-/// 125 ms, so the level rises and falls quickly.
+/// Time constant of the NOW level: a responsive display weighting, faster
+/// than the standard 125 ms sound-level-meter "Fast" weighting.
+///
+/// Chosen so a short loud sound clears within about half a second: 0.5 s of
+/// silence lowers the level by about 43 dB (10 time constants), enough for a
+/// finger snap peaking at 85 dB to drop back to a 40 dB room. Fast (125 ms)
+/// only decays about 17 dB per 0.5 s and would take about 1.3 s. Microphone
+/// frames are already about 145 ms long, so this is close to per-frame.
+const Duration kNowTimeConstant = Duration(milliseconds: 50);
+
+/// Instant sound level with an exponential time weighting: an exponential
+/// average of energy with a [timeConstant] of [kNowTimeConstant] by default,
+/// so the level rises and falls quickly.
 ///
 /// For each level `L` over `dt` seconds the mean-square energy becomes
 /// `e = e * exp(-dt / tau) + 10^(L / 10) * (1 - exp(-dt / tau))` and the level
@@ -92,11 +102,9 @@ class PcmAudioLevelSource implements AudioLevelSource {
 /// first level after [reset] seeds the energy directly. Display-only: nothing
 /// is stored.
 class FastLevelMeter {
-  FastLevelMeter({this.timeConstant = fastTimeConstant});
+  FastLevelMeter({this.timeConstant = kNowTimeConstant});
 
-  /// IEC 61672 "Fast" time constant.
-  static const Duration fastTimeConstant = Duration(milliseconds: 125);
-
+  /// Exponential averaging time constant.
   final Duration timeConstant;
 
   double _energy = 0;
@@ -166,8 +174,8 @@ class AudioLevelService {
   /// Windowed Leq/min/max, emitted once per incoming sample while running.
   Stream<DbStats> get stats => _statsController.stream;
 
-  /// Instant calibrated level in dB with "Fast" time weighting
-  /// ([FastLevelMeter]), emitted once per incoming sample while running and
+  /// Instant calibrated level in dB with a fast time weighting
+  /// ([FastLevelMeter], [kNowTimeConstant]), emitted once per incoming sample while running and
   /// null when measurement stops. Negative infinity means no sound energy
   /// yet. Display-only: walks and pins keep using [stats].
   Stream<double?> get nowDb => _nowController.stream;
