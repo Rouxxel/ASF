@@ -129,7 +129,7 @@ class WalkController extends Notifier<WalkState> {
 
       final positions = await ref.read(locationServiceProvider).positions();
       if (!positions.isSuccess) {
-        await audio.stop();
+        _ignoreErrors(audio.stop());
         return _fail(
           positions.failure == LocationFailure.permissionDenied
               ? WalkError.permissionDenied
@@ -159,8 +159,7 @@ class WalkController extends Notifier<WalkState> {
         startedAt: startedAt,
       );
     } catch (_) {
-      await _cancelListeners();
-      await audio.stop();
+      _releaseSensors();
       _fail(WalkError.storageFailed);
     } finally {
       _starting = false;
@@ -169,20 +168,22 @@ class WalkController extends Notifier<WalkState> {
 
   /// Stops the walk and closes its session with distance and average dB.
   /// Returns the closed session, or null when no walk was active.
+  ///
+  /// The state returns to idle right away, so a second call while the
+  /// session is being closed does nothing. The sensors are released without
+  /// waiting for the platform: on some devices the microphone cancel
+  /// completes late or never, and that must not keep the walk open.
   Future<db.WalkSession?> stop() async {
     final id = state.sessionId;
     if (id == null) return null;
-    await _cancelListeners();
-    await ref.read(audioLevelServiceProvider).stop();
-    final session = await ref
-        .read(walkRepositoryProvider)
-        .closeSession(id, ref.read(walkClockProvider)());
+    final endedAt = ref.read(walkClockProvider)();
     state = WalkState(
       saved: state.saved,
       rejected: state.rejected,
       startedAt: state.startedAt,
     );
-    return session;
+    _releaseSensors();
+    return ref.read(walkRepositoryProvider).closeSession(id, endedAt);
   }
 
   void _fail(WalkError error) {
@@ -232,8 +233,7 @@ class WalkController extends Notifier<WalkState> {
           );
       state = state.copyWith(saved: state.saved + 1, consecutiveRejected: 0);
     } catch (_) {
-      await _cancelListeners();
-      await ref.read(audioLevelServiceProvider).stop();
+      _releaseSensors();
       state = WalkState(
         status: WalkStatus.error,
         error: WalkError.storageFailed,
@@ -247,13 +247,26 @@ class WalkController extends Notifier<WalkState> {
     }
   }
 
+  /// Cancels the timer and sensor subscriptions and stops the microphone.
+  /// The cancels are issued now but not awaited, so a platform that is slow
+  /// to confirm cannot block the caller.
+  void _releaseSensors() {
+    _ignoreErrors(_cancelListeners());
+    _ignoreErrors(ref.read(audioLevelServiceProvider).stop());
+  }
+
+  static void _ignoreErrors(Future<void> future) {
+    unawaited(future.catchError((Object _) {}));
+  }
+
   Future<void> _cancelListeners() async {
     _timer?.cancel();
     _timer = null;
     final subs = [_statsSub, _positionSub, _batterySub];
     _statsSub = _positionSub = _batterySub = null;
-    for (final s in subs) {
-      await s?.cancel();
-    }
+    await Future.wait([
+      for (final s in subs)
+        if (s != null) s.cancel(),
+    ]);
   }
 }
