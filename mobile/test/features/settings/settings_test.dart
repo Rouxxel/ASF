@@ -1,30 +1,78 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:mobile/core/theme/asf_theme.dart';
+import 'package:mobile/core/theme/motion.dart';
+import 'package:mobile/core/theme/widgets/aero_background.dart';
+import 'package:mobile/core/theme/widgets/aero_rotary_knob.dart';
+import 'package:mobile/core/theme/widgets/aero_toggle.dart';
+import 'package:mobile/core/theme/widgets/aero_top_bar.dart';
 import 'package:mobile/features/settings/data/settings_repository.dart';
 import 'package:mobile/features/settings/presentation/settings_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-Future<ProviderContainer> pumpSettings(WidgetTester tester) async {
-  final container = ProviderContainer();
+Future<ProviderContainer> pumpSettings(
+  WidgetTester tester, {
+  Size size = const Size(320, 640),
+  double textScale = 1,
+}) async {
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  final container = ProviderContainer(
+    overrides: [aeroMotionEnabledProvider.overrideWithValue(false)],
+  );
   addTearDown(container.dispose);
   await tester.pumpWidget(
     UncontrolledProviderScope(
       container: container,
-      child: const MaterialApp(home: SettingsScreen()),
+      child: MaterialApp(
+        theme: asfTheme(),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context)
+              .copyWith(textScaler: TextScaler.linear(textScale)),
+          child: child!,
+        ),
+        home: const SettingsScreen(),
+      ),
     ),
   );
   await tester.pumpAndSettle();
   return container;
 }
 
+AeroToggle toggleFor(WidgetTester tester, String key) =>
+    tester.widget<AeroToggle>(find.byKey(ValueKey(key)));
+
+Future<void> tapVisible(WidgetTester tester, Finder finder) async {
+  await tester.ensureVisible(finder);
+  await tester.pumpAndSettle();
+  await tester.tap(finder);
+  await tester.pumpAndSettle();
+}
+
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  testWidgets('uses the hardware header bar and the Aero background', (
+    tester,
+  ) async {
+    await pumpSettings(tester);
+    expect(find.byType(AppBar), findsNothing);
+    expect(find.byType(AeroTopBar), findsOneWidget);
+    expect(find.text('SETTINGS'), findsOneWidget);
+    expect(find.byType(AeroBackground), findsOneWidget);
+  });
 
   testWidgets('defaults to 1 GB', (tester) async {
     final container = await pumpSettings(tester);
     expect(container.read(storageThresholdBytesProvider).value, bytesPerGb);
-    expect(find.text('✓ 1 GB'), findsOneWidget);
+    expect(toggleFor(tester, 'threshold-$bytesPerGb').value, isTrue);
+    for (final option in storageThresholdOptions) {
+      if (option == bytesPerGb) continue;
+      expect(toggleFor(tester, 'threshold-$option').value, isFalse);
+    }
   });
 
   testWidgets('shows all options and loads a stored value', (tester) async {
@@ -33,15 +81,21 @@ void main() {
     });
     await pumpSettings(tester);
     expect(find.text('500 MB'), findsOneWidget);
-    expect(find.text('✓ 2 GB'), findsOneWidget);
+    expect(find.text('1 GB'), findsOneWidget);
+    expect(find.text('2 GB'), findsOneWidget);
     expect(find.text('5 GB'), findsOneWidget);
+    expect(toggleFor(tester, 'threshold-${2 * bytesPerGb}').value, isTrue);
+    expect(toggleFor(tester, 'threshold-$bytesPerGb').value, isFalse);
   });
 
   testWidgets('changing the threshold persists it', (tester) async {
     final container = await pumpSettings(tester);
-    await tester.tap(find.byKey(ValueKey('threshold-${5 * bytesPerGb}')));
-    await tester.pumpAndSettle();
+    await tapVisible(
+      tester,
+      find.byKey(ValueKey('threshold-${5 * bytesPerGb}')),
+    );
     expect(container.read(storageThresholdBytesProvider).value, 5 * bytesPerGb);
+    expect(toggleFor(tester, 'threshold-${5 * bytesPerGb}').value, isTrue);
     final prefs = await SharedPreferences.getInstance();
     expect(
       prefs.getInt(SettingsRepository.storageThresholdKey),
@@ -49,13 +103,141 @@ void main() {
     );
   });
 
-  testWidgets('shows the OpenStreetMap attribution and licenses entry', (
+  group('calibration controls', () {
+    testWidgets('knob shows the stored offset', (tester) async {
+      SharedPreferences.setMockInitialValues({
+        SettingsRepository.micCalibrationOffsetKey: -3.5,
+      });
+      await pumpSettings(tester);
+      final knob = tester.widget<AeroRotaryKnob>(
+        find.byKey(SettingsScreen.calibrationKnobKey),
+      );
+      expect(knob.value, -3.5);
+      expect(knob.min, minMicCalibrationOffsetDb);
+      expect(knob.max, maxMicCalibrationOffsetDb);
+      expect(knob.step, micCalibrationOffsetStepDb);
+      expect(find.text('-3.5 dB'), findsOneWidget);
+    });
+
+    testWidgets('turning the knob updates and persists the offset', (
+      tester,
+    ) async {
+      final container = await pumpSettings(tester);
+      final knob = find.byKey(SettingsScreen.calibrationKnobKey);
+      await tester.ensureVisible(knob);
+      await tester.pumpAndSettle();
+      // 50 px of the 200 px vertical extent is a quarter of the 20 dB range.
+      final gesture = await tester.startGesture(tester.getCenter(knob));
+      await tester.pump();
+      for (var i = 0; i < 5; i++) {
+        await gesture.moveBy(const Offset(0, -10));
+        await tester.pump();
+      }
+      await gesture.up();
+      await tester.pump(kDoubleTapTimeout);
+      await tester.pumpAndSettle();
+      expect(container.read(micCalibrationOffsetProvider).value, 5);
+      expect(find.text('+5.0 dB'), findsOneWidget);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getDouble(SettingsRepository.micCalibrationOffsetKey), 5);
+    });
+
+    testWidgets('reset button restores 0 dB', (tester) async {
+      SharedPreferences.setMockInitialValues({
+        SettingsRepository.micCalibrationOffsetKey: 4.0,
+      });
+      final container = await pumpSettings(tester);
+      expect(container.read(micCalibrationOffsetProvider).value, 4);
+      await tapVisible(tester, find.byKey(SettingsScreen.calibrationResetKey));
+      expect(container.read(micCalibrationOffsetProvider).value, 0);
+      expect(find.text('0.0 dB'), findsOneWidget);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getDouble(SettingsRepository.micCalibrationOffsetKey), 0);
+    });
+
+    testWidgets('double-tapping the knob restores 0 dB', (tester) async {
+      SharedPreferences.setMockInitialValues({
+        SettingsRepository.micCalibrationOffsetKey: -2.0,
+      });
+      final container = await pumpSettings(tester);
+      final knob = find.byKey(SettingsScreen.calibrationKnobKey);
+      await tester.ensureVisible(knob);
+      await tester.pumpAndSettle();
+      await tester.tap(knob);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tap(knob);
+      await tester.pumpAndSettle();
+      expect(container.read(micCalibrationOffsetProvider).value, 0);
+    });
+  });
+
+  testWidgets('visualizer mode pills update and persist the mode', (
+    tester,
+  ) async {
+    final container = await pumpSettings(tester);
+    expect(toggleFor(tester, 'visualizer-spectrum').value, isTrue);
+    expect(toggleFor(tester, 'visualizer-levelHistory').value, isFalse);
+
+    await tapVisible(
+      tester,
+      find.byKey(const ValueKey('visualizer-levelHistory')),
+    );
+    expect(
+      container.read(visualizerModeProvider).value,
+      VisualizerMode.levelHistory,
+    );
+    expect(toggleFor(tester, 'visualizer-levelHistory').value, isTrue);
+    expect(toggleFor(tester, 'visualizer-spectrum').value, isFalse);
+    final prefs = await SharedPreferences.getInstance();
+    expect(
+      prefs.getString(SettingsRepository.visualizerModeKey),
+      VisualizerMode.levelHistory.name,
+    );
+
+    await tapVisible(tester, find.byKey(const ValueKey('visualizer-spectrum')));
+    expect(
+      container.read(visualizerModeProvider).value,
+      VisualizerMode.spectrum,
+    );
+  });
+
+  testWidgets('About card shows the brand mark, attribution and licenses', (
     tester,
   ) async {
     await pumpSettings(tester);
-    expect(find.textContaining('© OpenStreetMap contributors'), findsOneWidget);
+    final mark = find.descendant(
+      of: find.byKey(SettingsScreen.brandMarkKey),
+      matching: find.byType(Image),
+    );
+    expect(mark, findsOneWidget);
+    expect(
+      (tester.widget<Image>(mark).image as AssetImage).assetName,
+      SettingsScreen.brandMarkAsset,
+    );
+    expect(
+      find.textContaining('\u00a9 OpenStreetMap contributors'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('documentation/ASSETS.md'), findsOneWidget);
     expect(find.text('Open-source licenses'), findsOneWidget);
   });
+
+  for (final size in const [Size(320, 640), Size(640, 320)]) {
+    testWidgets('no overflow at ${size.width.toInt()}x${size.height.toInt()} '
+        'with 1.3x text', (tester) async {
+      SharedPreferences.setMockInitialValues({
+        SettingsRepository.micCalibrationOffsetKey: -10.0,
+        SettingsRepository.visualizerModeKey: VisualizerMode.levelHistory.name,
+      });
+      await pumpSettings(tester, size: size, textScale: 1.3);
+      expect(tester.takeException(), isNull);
+      // Scroll through the whole screen so every section is laid out.
+      await tester.ensureVisible(find.text('Open-source licenses'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.text('Open-source licenses'), findsOneWidget);
+    });
+  }
 
   group('calibration offset and visualizer mode', () {
     ProviderContainer newContainer() {
