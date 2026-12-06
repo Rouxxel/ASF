@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:mobile/core/db/app_database.dart' as db;
 import 'package:mobile/core/db/database_provider.dart';
 import 'package:mobile/core/services/battery_service.dart';
@@ -11,7 +12,10 @@ import 'package:mobile/features/sensing/data/audio_level_service.dart';
 import 'package:mobile/features/sensing/data/audio_providers.dart';
 import 'package:mobile/features/sensing/data/location_providers.dart';
 import 'package:mobile/features/sensing/data/location_service.dart';
+import 'package:mobile/features/walk/data/walk_providers.dart';
+import 'package:mobile/features/walk/data/walk_repository.dart';
 import 'package:mobile/features/walk/presentation/walk_controller.dart';
+import 'package:mobile/features/walk/presentation/walk_screen.dart';
 
 class FakeAudioSource implements AudioLevelSource {
   final StreamController<DbSample> controller =
@@ -19,6 +23,32 @@ class FakeAudioSource implements AudioLevelSource {
 
   @override
   Stream<DbSample> samples() => controller.stream;
+}
+
+/// Audio source whose subscription cancel never completes, like the
+/// microphone plugin on some Android devices.
+class HangingAudioSource implements AudioLevelSource {
+  bool cancelRequested = false;
+
+  @override
+  Stream<DbSample> samples() => StreamController<DbSample>(
+    onCancel: () {
+      cancelRequested = true;
+      return Completer<void>().future;
+    },
+  ).stream;
+}
+
+class CountingWalkRepository extends WalkRepository {
+  CountingWalkRepository(super.database);
+
+  int closes = 0;
+
+  @override
+  Future<db.WalkSession> closeSession(int id, DateTime endedAt) {
+    closes++;
+    return super.closeSession(id, endedAt);
+  }
 }
 
 class FakeLocationSource implements LocationSource {
@@ -70,11 +100,17 @@ void main() {
   late ProviderContainer container;
   late DateTime now;
 
-  ProviderContainer makeContainer({bool permissionsGranted = true}) {
+  ProviderContainer makeContainer({
+    bool permissionsGranted = true,
+    AudioLevelSource? audioSource,
+    WalkRepository? walkRepository,
+  }) {
     return ProviderContainer(
       overrides: [
         databaseProvider.overrideWithValue(database),
-        audioLevelSourceProvider.overrideWithValue(audio),
+        audioLevelSourceProvider.overrideWithValue(audioSource ?? audio),
+        if (walkRepository != null)
+          walkRepositoryProvider.overrideWithValue(walkRepository),
         locationSourceProvider.overrideWithValue(location),
         batteryServiceProvider.overrideWithValue(battery),
         permissionServiceProvider.overrideWithValue(
@@ -206,5 +242,88 @@ void main() {
     expect(read().status, WalkStatus.error);
     expect(read().error, WalkError.permissionDenied);
     expect(read().sessionId, isNull);
+  });
+
+  group('stop with a microphone that is slow to release', () {
+    late HangingAudioSource hanging;
+    late CountingWalkRepository walks;
+
+    setUp(() {
+      container.dispose();
+      hanging = HangingAudioSource();
+      walks = CountingWalkRepository(database);
+      container = makeContainer(audioSource: hanging, walkRepository: walks);
+    });
+
+    testWidgets('one stop closes the session and returns to idle', (
+      tester,
+    ) async {
+      await tester.runAsync(() => controller().start());
+      expect(read().status, WalkStatus.running);
+      final id = read().sessionId!;
+
+      final closed = await tester.runAsync(
+        () => controller().stop().timeout(const Duration(seconds: 2)),
+      );
+
+      expect(closed?.id, id);
+      expect(closed?.endedAt, now);
+      expect(hanging.cancelRequested, isTrue);
+      expect(read().status, WalkStatus.idle);
+      expect(read().sessionId, isNull);
+      expect(walks.closes, 1);
+    });
+
+    testWidgets('state leaves running as soon as stop is called', (
+      tester,
+    ) async {
+      await tester.runAsync(() => controller().start());
+      final pending = controller().stop();
+      expect(read().isActive, isFalse);
+      await tester.runAsync(() => pending.timeout(const Duration(seconds: 2)));
+    });
+
+    testWidgets('two quick stops close the session exactly once', (
+      tester,
+    ) async {
+      await tester.runAsync(() => controller().start());
+      final id = read().sessionId!;
+
+      final results = await tester.runAsync(
+        () =>
+            Future.wait([controller().stop(), controller().stop()])
+                .timeout(const Duration(seconds: 2)),
+      );
+
+      expect(results!.whereType<db.WalkSession>().map((s) => s.id), [id]);
+      expect(walks.closes, 1);
+      expect(read().status, WalkStatus.idle);
+    });
+
+    testWidgets('one tap on Stop shows Start again', (tester) async {
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(home: WalkScreen()),
+        ),
+      );
+      await tester.tap(find.text('Start'));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      await tester.pump();
+      expect(find.text('Stop'), findsOneWidget);
+
+      await tester.tap(find.text('Stop'));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      await tester.pump();
+
+      expect(find.text('Start'), findsOneWidget);
+      expect(find.text('Stop'), findsNothing);
+      expect(hanging.cancelRequested, isTrue);
+      expect(walks.closes, 1);
+    });
   });
 }
