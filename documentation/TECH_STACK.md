@@ -62,6 +62,7 @@ Exact versions are pinned by `mobile/pubspec.lock`. Use the latest versions comp
 | Battery | `battery_plus` | Pause polling under 15% |
 | Permissions | `permission_handler` | Mic, location, camera, notifications |
 | Photos | `image_picker` | Reference photo capture (compressed) |
+| Data export | `archive` (MIT), `share_plus` (BSD-3-Clause) | Storage screen "Export data": CSV files (plus optional photos and scans) zipped in an isolate, then handed to the Android share sheet |
 | 3D viewer | Chosen in milestone 4 (candidates: `flutter_3d_controller`, a native Filament/SceneView view, `flutter_scene`) | Must render a local `.glb` offline with orbit/zoom and build on Android. Waypoints are injected as nodes |
 | 3D capture | Kotlin + ARCore SDK (`com.google.ar:core`) via `MethodChannel` / `EventChannel` | No Flutter package does what the PRD needs |
 | Fonts | Inter and JetBrains Mono (SIL OFL) bundled as assets | Offline, no runtime font download |

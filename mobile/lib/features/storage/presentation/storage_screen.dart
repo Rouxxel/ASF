@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -11,12 +13,14 @@ import '../../../core/theme/widgets/aero_capacity_bar.dart';
 import '../../../core/theme/widgets/aero_faceplate.dart';
 import '../../../core/theme/widgets/aero_hardware_key.dart';
 import '../../../core/theme/widgets/aero_lcd_display.dart';
+import '../../../core/theme/widgets/aero_toggle.dart';
 import '../../../core/theme/widgets/aero_top_bar.dart';
 import '../../../core/theme/widgets/glass_panel.dart';
 import '../../settings/data/settings_repository.dart';
 import '../../spots/data/spot_providers.dart';
 import '../../spots/domain/spot.dart';
 import '../../walk/presentation/walk_controller.dart';
+import '../data/data_export.dart';
 import '../data/storage_actions.dart';
 import '../data/storage_usage.dart';
 
@@ -336,42 +340,111 @@ class _Body extends ConsumerWidget {
         ),
         AeroFaceplate(
           key: const Key('storage_data_section'),
-          child: Row(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Expanded(
-                child: AeroHardwareKey(
-                  key: const Key('storage_delete_walks'),
-                  icon: Icons.directions_walk,
-                  label: 'DELETE WALKS',
-                  onPressed: () =>
-                      _runDataAction(context, ref, _DataAction.walks),
-                ),
+              AeroHardwareKey(
+                key: const Key('storage_export'),
+                icon: Icons.ios_share,
+                label: 'EXPORT DATA',
+                ledColor: AsfColors.phosphorEmerald,
+                onPressed: () => _runExport(context),
               ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: AeroHardwareKey(
-                  key: const Key('storage_delete_scans'),
-                  icon: Icons.view_in_ar,
-                  label: 'DELETE SCANS',
-                  onPressed: () =>
-                      _runDataAction(context, ref, _DataAction.scans),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: AeroHardwareKey(
-                  key: const Key('storage_delete_all'),
-                  icon: Icons.delete_forever,
-                  label: 'DELETE ALL',
-                  onPressed: () =>
-                      _runDataAction(context, ref, _DataAction.all),
-                ),
-              ),
+              const SizedBox(height: 10),
+              _deleteKeys(context, ref),
             ],
           ),
         ),
       ],
     );
+  }
+
+  Widget _deleteKeys(BuildContext context, WidgetRef ref) {
+    return Row(
+      children: [
+        Expanded(
+          child: AeroHardwareKey(
+            key: const Key('storage_delete_walks'),
+            icon: Icons.directions_walk,
+            label: 'DELETE WALKS',
+            onPressed: () => _runDataAction(context, ref, _DataAction.walks),
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: AeroHardwareKey(
+            key: const Key('storage_delete_scans'),
+            icon: Icons.view_in_ar,
+            label: 'DELETE SCANS',
+            onPressed: () => _runDataAction(context, ref, _DataAction.scans),
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: AeroHardwareKey(
+            key: const Key('storage_delete_all'),
+            icon: Icons.delete_forever,
+            label: 'DELETE ALL',
+            onPressed: () => _runDataAction(context, ref, _DataAction.all),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// Asks whether to include photos and scans, builds the export zip with a
+  /// progress dialog, opens the share sheet and deletes the zip afterwards.
+  Future<void> _runExport(BuildContext context) async {
+    final container = ProviderScope.containerOf(context, listen: false);
+    final messenger = ScaffoldMessenger.of(context);
+    final navigator = Navigator.of(context);
+    final includeMedia = await showDialog<bool>(
+      context: context,
+      barrierColor: AsfColors.scrim,
+      builder: (ctx) => const _ExportDialog(),
+    );
+    if (includeMedia == null || !context.mounted) return;
+
+    final progress = ValueNotifier<ExportProgress>(
+      const ExportProgress(ExportStage.reading, 0),
+    );
+    var progressShown = true;
+    unawaited(
+      showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        barrierColor: AsfColors.scrim,
+        builder: (ctx) => _ExportProgressDialog(progress: progress),
+      ),
+    );
+    void closeProgress() {
+      if (progressShown) {
+        progressShown = false;
+        navigator.pop();
+      }
+    }
+
+    File? zip;
+    try {
+      final exporter = await container.read(dataExporterProvider.future);
+      final result = await exporter.export(
+        includeMedia: includeMedia,
+        onProgress: (value) => progress.value = value,
+      );
+      zip = result.zip;
+      closeProgress();
+      await container.read(exportSharerProvider).shareFile(result.zip);
+    } on Exception catch (e) {
+      closeProgress();
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text('Could not export: $e')));
+    } finally {
+      closeProgress();
+      progress.dispose();
+      final file = zip;
+      if (file != null && await file.exists()) await file.delete();
+    }
   }
 
   Future<void> _confirmDelete(
@@ -605,6 +678,165 @@ class _ConfirmDeleteDialog extends StatelessWidget {
                   ),
                 ],
               ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Export options dialog; pops `true` / `false` (include photos and scans)
+/// to export, or null to cancel.
+class _ExportDialog extends StatefulWidget {
+  const _ExportDialog();
+
+  @override
+  State<_ExportDialog> createState() => _ExportDialogState();
+}
+
+class _ExportDialogState extends State<_ExportDialog> {
+  bool _includeMedia = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return _GlassDialog(
+      content: [
+        Text(
+          'Export data?',
+          style: _labelStyle.copyWith(
+            fontSize: 20,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        const SizedBox(height: 10),
+        Text(
+          'All walks, sound readings, spots and scan waypoints are saved as '
+          'CSV files in one zip, then the share sheet opens.',
+          style: _labelStyle.copyWith(color: AsfColors.textMuted),
+        ),
+        const SizedBox(height: 14),
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: AeroToggle(
+            key: const Key('export_include_media'),
+            value: _includeMedia,
+            label: 'Include photos and 3D scans',
+            icon: Icons.photo_library_outlined,
+            onChanged: (value) => setState(() => _includeMedia = value),
+          ),
+        ),
+      ],
+      actions: [
+        AeroHardwareKey(
+          icon: Icons.close,
+          label: 'Cancel',
+          ledColor: AsfColors.phosphorEmerald,
+          onPressed: () => Navigator.of(context).pop(),
+        ),
+        const SizedBox(width: 12),
+        AeroHardwareKey(
+          key: const Key('export_confirm'),
+          icon: Icons.ios_share,
+          label: 'Export',
+          active: true,
+          ledColor: AsfColors.phosphorEmerald,
+          onPressed: () => Navigator.of(context).pop(_includeMedia),
+        ),
+      ],
+    );
+  }
+}
+
+/// Non-dismissible dialog showing the export stage and progress.
+class _ExportProgressDialog extends StatelessWidget {
+  const _ExportProgressDialog({required this.progress});
+
+  final ValueListenable<ExportProgress> progress;
+
+  @override
+  Widget build(BuildContext context) {
+    return PopScope(
+      canPop: false,
+      child: _GlassDialog(
+        content: [
+          Text(
+            'Exporting data',
+            style: _labelStyle.copyWith(
+              fontSize: 20,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 12),
+          ValueListenableBuilder<ExportProgress>(
+            valueListenable: progress,
+            builder: (context, value, _) => Column(
+              key: const Key('export_progress'),
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  value.label,
+                  style: _labelStyle.copyWith(color: AsfColors.textMuted),
+                ),
+                const SizedBox(height: 10),
+                if (value.fraction case final fraction?)
+                  AeroCapacityBar(
+                    value: fraction,
+                    warningThreshold: 1,
+                    semanticsLabel: 'Export progress',
+                  )
+                else
+                  const LinearProgressIndicator(
+                    color: AsfColors.phosphorEmerald,
+                    backgroundColor: AsfColors.obsidianVoid,
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Smoked-glass dialog shell: scrollable [content] and a right-aligned row
+/// of [actions].
+class _GlassDialog extends StatelessWidget {
+  const _GlassDialog({required this.content, this.actions = const []});
+
+  final List<Widget> content;
+  final List<Widget> actions;
+
+  @override
+  Widget build(BuildContext context) {
+    return Dialog(
+      backgroundColor: AsfColors.black.withValues(alpha: 0),
+      surfaceTintColor: AsfColors.black.withValues(alpha: 0),
+      elevation: 0,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 400),
+        child: GlassPanel(
+          padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Flexible(
+                child: SingleChildScrollView(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: content,
+                  ),
+                ),
+              ),
+              if (actions.isNotEmpty) ...[
+                const SizedBox(height: 16),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: actions,
+                ),
+              ],
             ],
           ),
         ),
