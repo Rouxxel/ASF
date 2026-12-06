@@ -6,6 +6,10 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mobile/core/db/app_database.dart' as db;
 import 'package:mobile/core/services/app_paths.dart';
+import 'package:mobile/core/theme/asf_theme.dart';
+import 'package:mobile/core/theme/motion.dart';
+import 'package:mobile/core/theme/widgets/aero_lcd_display.dart';
+import 'package:mobile/core/theme/widgets/aero_top_bar.dart';
 import 'package:mobile/features/spots/data/spot_providers.dart';
 import 'package:mobile/features/spots/data/spot_repository.dart';
 import 'package:mobile/features/spots/domain/spot.dart';
@@ -28,7 +32,7 @@ void main() {
     await tmp.delete(recursive: true);
   });
 
-  Spot spot({String? glb}) => Spot(
+  Spot spot({String? glb, String? photo}) => Spot(
     title: 'Quiet corner',
     tag: SpotTag.study,
     notes: 'Near the window',
@@ -36,6 +40,7 @@ void main() {
     longitude: 2,
     dbAvg: 41.2,
     glbPath: glb,
+    photoPath: photo,
     createdAt: DateTime(2025, 3, 4, 5, 6),
   );
 
@@ -43,6 +48,7 @@ void main() {
     WidgetTester tester,
     String id, {
     List<String>? visited,
+    double textScale = 1,
   }) async {
     final router = GoRouter(
       initialLocation: '/start',
@@ -74,8 +80,20 @@ void main() {
     );
     await tester.pumpWidget(
       ProviderScope(
-        overrides: [spotRepositoryProvider.overrideWith((ref) async => repo)],
-        child: MaterialApp.router(routerConfig: router),
+        overrides: [
+          spotRepositoryProvider.overrideWith((ref) async => repo),
+          appPathsProvider.overrideWith((ref) async => AppPaths(tmp.path)),
+          aeroMotionEnabledProvider.overrideWithValue(false),
+        ],
+        child: MaterialApp.router(
+          theme: asfTheme(),
+          routerConfig: router,
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: TextScaler.linear(textScale)),
+            child: child!,
+          ),
+        ),
       ),
     );
     await tester.tap(find.text('open'));
@@ -97,7 +115,9 @@ void main() {
     await pump(tester, '${saved.id}');
     await settle(tester);
     expect(find.text('Near the window'), findsOneWidget);
-    expect(find.text('41.2 dB'), findsOneWidget);
+    expect(find.text('41.2'), findsOneWidget);
+    expect(find.bySemanticsLabel('AVG NOISE 41.2 dB'), findsOneWidget);
+    expect(find.byType(AeroLcdDisplay), findsOneWidget);
     expect(find.text('Study'), findsOneWidget);
     expect(find.text('View 3D'), findsNothing);
   });
@@ -136,7 +156,7 @@ void main() {
     final saved = (await tester.runAsync(() => repo.create(spot())))!;
     await pump(tester, '${saved.id}');
     await settle(tester);
-    await tester.tap(find.byTooltip('Edit'));
+    await tester.tap(find.byKey(SpotDetailScreen.editKey));
     await tester.pump(const Duration(milliseconds: 500));
     await tester.enterText(find.widgetWithText(TextField, 'Title'), 'New name');
     await tester.enterText(find.widgetWithText(TextField, 'Tag'), 'Library');
@@ -159,19 +179,83 @@ void main() {
     await pump(tester, '${saved.id}');
     await settle(tester);
 
-    await tester.tap(find.byTooltip('Delete'));
+    await tester.tap(find.byKey(SpotDetailScreen.deleteKey));
     await tester.pump(const Duration(milliseconds: 500));
     await tester.tap(find.text('Cancel'));
     await tester.pump(const Duration(milliseconds: 500));
     expect(await tester.runAsync(() => repo.getById(saved.id!)), isNotNull);
 
-    await tester.tap(find.byTooltip('Delete'));
+    await tester.tap(find.byKey(SpotDetailScreen.deleteKey));
     await tester.pump(const Duration(milliseconds: 500));
-    await tester.tap(find.text('Delete'));
+    await tester.tap(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text('Delete'),
+      ),
+    );
     await tester.pump(const Duration(milliseconds: 500));
     await settle(tester);
 
     expect(await tester.runAsync(() => repo.getById(saved.id!)), isNull);
     expect(find.text('open'), findsOneWidget);
   });
+
+  testWidgets('uses the Aero header with the spot title and a back key', (
+    tester,
+  ) async {
+    final saved = (await tester.runAsync(() => repo.create(spot())))!;
+    await pump(tester, '${saved.id}');
+    await settle(tester);
+    expect(find.byType(AppBar), findsNothing);
+    expect(find.byType(AeroTopBar), findsOneWidget);
+    expect(find.text('QUIET CORNER'), findsOneWidget);
+    expect(find.byKey(SpotDetailScreen.editKey), findsOneWidget);
+    expect(find.byKey(SpotDetailScreen.deleteKey), findsOneWidget);
+
+    await tester.tap(find.byKey(AeroTopBar.backKeyKey));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('open'), findsOneWidget);
+  });
+
+  testWidgets('not-found state uses the Aero header', (tester) async {
+    await pump(tester, 'abc');
+    expect(find.byType(AppBar), findsNothing);
+    expect(find.text('SPOT'), findsOneWidget);
+  });
+
+  for (final size in const [Size(320, 640), Size(640, 320)]) {
+    testWidgets('no overflow at ${size.width.toInt()}x${size.height.toInt()} '
+        'with 1.3x text', (tester) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final saved = (await tester.runAsync(
+        () =>
+            repo.create(spot(glb: 'models/a.glb', photo: 'photos/missing.jpg')),
+      ))!;
+      await pump(tester, '${saved.id}', textScale: 1.3);
+      await settle(tester);
+      expect(find.text('View 3D'), findsOneWidget);
+      expect(find.text('41.2'), findsOneWidget);
+      expect(find.text('Photo unavailable'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await tester.ensureVisible(find.byKey(SpotDetailScreen.editKey));
+      await tester.pump();
+      await tester.tap(find.byKey(SpotDetailScreen.editKey));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('Edit spot'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.text('Cancel'));
+      await tester.pump(const Duration(milliseconds: 500));
+
+      await tester.ensureVisible(find.byKey(SpotDetailScreen.deleteKey));
+      await tester.pump();
+      await tester.tap(find.byKey(SpotDetailScreen.deleteKey));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('Delete spot?'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
 }
