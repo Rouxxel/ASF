@@ -46,7 +46,7 @@ dependencies:
   latlong2: ^0.10.1
   flutter_map_cache: ^1.5.2
   dio_cache_interceptor_file_store: ^1.2.3
-  noise_meter: ^6.0.0
+  audio_streamer: ^5.0.0
   geolocator: ^14.1.2
   sensors_plus: ^7.1.1
   battery_plus: ^7.1.2
