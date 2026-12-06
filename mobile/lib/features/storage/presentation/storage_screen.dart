@@ -4,7 +4,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/services/app_paths.dart';
+import '../../../core/theme/asf_theme.dart';
 import '../../../core/theme/tokens.dart';
+import '../../../core/theme/widgets/aero_background.dart';
+import '../../../core/theme/widgets/aero_capacity_bar.dart';
+import '../../../core/theme/widgets/aero_hardware_key.dart';
+import '../../../core/theme/widgets/aero_lcd_display.dart';
+import '../../../core/theme/widgets/aero_top_bar.dart';
 import '../../../core/theme/widgets/glass_panel.dart';
 import '../../settings/data/settings_repository.dart';
 import '../../spots/data/spot_providers.dart';
@@ -54,8 +60,11 @@ Future<void> deleteScan(WidgetRef ref, int spotId) async {
 }
 
 /// Shows storage used by scans, photos, walk data and the map tile cache
-/// against the user's threshold and
-/// lets the user delete individual scans.
+/// against the user's threshold and lets the user delete individual scans.
+///
+/// Obsidian Aero layout (AESTHETIC.md 7.E): hardware header bar with a limit
+/// status LED, a glass summary panel with a capacity bar and LCD rows per
+/// category, and a glass list of scans with hardware delete keys.
 class StorageScreen extends ConsumerWidget {
   const StorageScreen({super.key});
 
@@ -65,12 +74,33 @@ class StorageScreen extends ConsumerWidget {
     final threshold =
         ref.watch(storageThresholdBytesProvider).value ??
         defaultStorageThresholdBytes;
+    final data = usage.value;
     return Scaffold(
-      appBar: AppBar(title: const Text('Storage')),
-      body: usage.when(
-        loading: () => const Center(child: Text('Measuring storage...')),
-        error: (e, _) => Center(child: Text('Could not read storage: $e')),
-        data: (data) => _Body(usage: data, threshold: threshold),
+      backgroundColor: AsfColors.obsidianVoid,
+      appBar: AeroTopBar(
+        title: 'Storage',
+        status: data == null
+            ? const AeroStatusLed(label: 'MEASURING', active: false)
+            : data.totalBytes > threshold
+            ? const AeroStatusLed(
+                key: Key('storage_status_led'),
+                label: 'OVER LIMIT',
+                color: AsfColors.crimsonPulse,
+              )
+            : const AeroStatusLed(
+                key: Key('storage_status_led'),
+                label: 'WITHIN LIMIT',
+              ),
+      ),
+      body: AeroBackground(
+        child: SafeArea(
+          top: false,
+          child: usage.when(
+            loading: () => const _Message('Measuring storage...'),
+            error: (e, _) => _Message('Could not read storage: $e'),
+            data: (data) => _Body(usage: data, threshold: threshold),
+          ),
+        ),
       ),
     );
   }
@@ -79,49 +109,92 @@ class StorageScreen extends ConsumerWidget {
 String _plural(int count, String noun) =>
     '$count ${count == 1 ? noun : '${noun}s'}';
 
-/// One labelled size line of the storage breakdown.
+const TextStyle _labelStyle = TextStyle(
+  fontFamily: asfSansFamily,
+  color: AsfColors.textPrimary,
+  shadows: AsfShadows.text,
+);
+
+const TextStyle _mutedStyle = TextStyle(
+  fontFamily: asfSansFamily,
+  fontSize: 12,
+  color: AsfColors.textMuted,
+  shadows: AsfShadows.text,
+);
+
+const TextStyle _sectionStyle = TextStyle(
+  fontFamily: asfMonoFamily,
+  fontSize: 12,
+  fontWeight: FontWeight.w700,
+  letterSpacing: 1.6,
+  color: AsfColors.textMuted,
+  shadows: AsfShadows.text,
+);
+
+/// Centered status text in a glass panel (loading and error states).
+class _Message extends StatelessWidget {
+  const _Message(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: GlassPanel(
+          child: Text(text, textAlign: TextAlign.center, style: _labelStyle),
+        ),
+      ),
+    );
+  }
+}
+
+/// One labelled size line of the storage breakdown; the size sits in a small
+/// recessed LCD well.
 class _BreakdownRow extends StatelessWidget {
   const _BreakdownRow({
     super.key,
     required this.label,
     required this.bytes,
     this.detail,
+    this.glowColor = AsfColors.amberPeak,
     this.emphasize = false,
   });
 
   final String label;
   final int bytes;
   final String? detail;
+  final Color glowColor;
   final bool emphasize;
 
   @override
   Widget build(BuildContext context) {
-    final style = TextStyle(
-      color: emphasize ? null : AsfColors.silver,
-      fontWeight: emphasize ? FontWeight.w600 : null,
-    );
     final extra = detail;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(label, style: style),
-                if (extra != null)
-                  Text(
-                    extra,
-                    style: Theme.of(context).textTheme.bodySmall
-                        ?.copyWith(color: AsfColors.silver),
-                  ),
+                Text(
+                  label,
+                  style: emphasize
+                      ? _labelStyle.copyWith(fontWeight: FontWeight.w700)
+                      : _labelStyle,
+                ),
+                if (extra != null) Text(extra, style: _mutedStyle),
               ],
             ),
           ),
           const SizedBox(width: 12),
-          Text(formatBytes(bytes), style: style),
+          AeroLcdDisplay(
+            value: formatBytes(bytes),
+            glowColor: glowColor,
+            valueFontSize: emphasize ? 18 : 15,
+          ),
         ],
       ),
     );
@@ -139,32 +212,26 @@ class _Body extends ConsumerWidget {
     final exceeded = usage.totalBytes > threshold;
     final scans = usage.spots.where((s) => s.glbBytes > 0).toList()
       ..sort((a, b) => b.glbBytes.compareTo(a.glbBytes));
-    final color = exceeded ? AsfColors.accent : AsfColors.extra;
-    final fraction = threshold <= 0
-        ? 1.0
-        : (usage.totalBytes / threshold).clamp(0.0, 1.0);
+    final glow = exceeded ? AsfColors.crimsonPulse : AsfColors.phosphorEmerald;
+    final fraction = threshold <= 0 ? 1.0 : usage.totalBytes / threshold;
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
         GlassPanel(
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(
-                '${formatBytes(usage.totalBytes)} of ${formatBytes(threshold)}',
+              AeroLcdDisplay(
                 key: const Key('storage_total'),
-                style: Theme.of(context).textTheme.titleLarge,
+                label: 'USED OF LIMIT',
+                value:
+                    '${formatBytes(usage.totalBytes)} of '
+                    '${formatBytes(threshold)}',
+                glowColor: glow,
+                valueFontSize: 22,
               ),
               const SizedBox(height: 12),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(4),
-                child: LinearProgressIndicator(
-                  value: fraction,
-                  minHeight: 8,
-                  color: color,
-                  backgroundColor: AsfColors.chrome,
-                ),
-              ),
+              AeroCapacityBar(value: fraction, semanticsLabel: 'Storage used'),
               const SizedBox(height: 12),
               _BreakdownRow(
                 key: const Key('storage_scans'),
@@ -180,7 +247,7 @@ class _Body extends ConsumerWidget {
                 key: const Key('storage_walk_data'),
                 label: 'Walk data (sound levels and GPS)',
                 detail:
-                    '${_plural(usage.walkCount, 'walk')} Â· '
+                    '${_plural(usage.walkCount, 'walk')} \u00B7 '
                     '${_plural(usage.readingCount, 'reading')}',
                 bytes: usage.walkDataBytes,
               ),
@@ -189,11 +256,26 @@ class _Body extends ConsumerWidget {
                 label: 'Map tile cache',
                 bytes: usage.tileCacheBytes,
               ),
-              const Divider(color: AsfColors.chrome),
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 6),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: AsfColors.crimsonHairline,
+                    boxShadow: [
+                      BoxShadow(
+                        color: AsfColors.crimsonHairline,
+                        blurRadius: 4,
+                      ),
+                    ],
+                  ),
+                  child: SizedBox(height: 1),
+                ),
+              ),
               _BreakdownRow(
                 key: const Key('storage_breakdown_total'),
                 label: 'Total',
                 bytes: usage.totalBytes,
+                glowColor: glow,
                 emphasize: true,
               ),
               if (exceeded) ...[
@@ -201,12 +283,20 @@ class _Body extends ConsumerWidget {
                 const Row(
                   key: Key('storage_warning'),
                   children: [
-                    Icon(Icons.warning_amber, color: AsfColors.accent),
+                    Icon(
+                      Icons.warning_amber,
+                      color: AsfColors.crimsonPulse,
+                      shadows: AsfShadows.text,
+                    ),
                     SizedBox(width: 8),
                     Expanded(
                       child: Text(
                         'Storage limit exceeded. Delete scans to free space.',
-                        style: TextStyle(color: AsfColors.accent),
+                        style: TextStyle(
+                          fontFamily: asfSansFamily,
+                          color: AsfColors.crimsonPulse,
+                          shadows: AsfShadows.text,
+                        ),
                       ),
                     ),
                   ],
@@ -215,41 +305,23 @@ class _Body extends ConsumerWidget {
             ],
           ),
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 20),
+        const Padding(
+          padding: EdgeInsets.only(left: 4, bottom: 8),
+          child: Text('3D SCANS', style: _sectionStyle),
+        ),
         if (scans.isEmpty)
-          const Padding(
+          const GlassPanel(
             padding: EdgeInsets.all(24),
-            child: Center(
-              child: Text(
-                'No scans stored.',
-                style: TextStyle(color: AsfColors.silver),
-              ),
-            ),
+            child: Center(child: Text('No scans stored.', style: _mutedStyle)),
           )
         else
           for (final scan in scans)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
-              child: GlassPanel(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 4,
-                ),
-                child: ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(scan.title),
-                  subtitle: Text(
-                    formatBytes(scan.glbBytes),
-                    style: const TextStyle(color: AsfColors.silver),
-                  ),
-                  trailing: IconButton(
-                    key: Key('delete_scan_${scan.spotId}'),
-                    tooltip: 'Delete scan',
-                    icon: const Icon(Icons.delete_outline),
-                    color: AsfColors.accent,
-                    onPressed: () => _confirmDelete(context, ref, scan),
-                  ),
-                ),
+              child: _ScanTile(
+                scan: scan,
+                onDelete: () => _confirmDelete(context, ref, scan),
               ),
             ),
       ],
@@ -263,25 +335,135 @@ class _Body extends ConsumerWidget {
   ) async {
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Delete scan?'),
-        content: Text(
-          'The 3D scan of "${scan.title}" (${formatBytes(scan.glbBytes)}) '
-          'will be removed. The spot is kept.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Cancel'),
+      barrierColor: AsfColors.scrim,
+      builder: (ctx) => _DeleteScanDialog(scan: scan),
+    );
+    if (ok != true) return;
+    await deleteScan(ref, scan.spotId);
+  }
+}
+
+/// Glass row for one stored scan with a hardware delete key.
+class _ScanTile extends StatelessWidget {
+  const _ScanTile({required this.scan, required this.onDelete});
+
+  final SpotStorageUsage scan;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    return GlassPanel(
+      padding: const EdgeInsets.fromLTRB(16, 10, 10, 10),
+      child: Row(
+        children: [
+          const Icon(
+            Icons.view_in_ar,
+            color: AsfColors.textMuted,
+            shadows: AsfShadows.text,
           ),
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Delete'),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  scan.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: _labelStyle.copyWith(fontWeight: FontWeight.w600),
+                ),
+                Text(
+                  formatBytes(scan.glbBytes),
+                  maxLines: 1,
+                  style: _mutedStyle.copyWith(fontFamily: asfMonoFamily),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Tooltip(
+            message: 'Delete scan',
+            excludeFromSemantics: true,
+            child: AeroHardwareKey(
+              key: Key('delete_scan_${scan.spotId}'),
+              icon: Icons.delete_outline,
+              label: 'DELETE',
+              onPressed: onDelete,
+            ),
           ),
         ],
       ),
     );
-    if (ok != true) return;
-    await deleteScan(ref, scan.spotId);
+  }
+}
+
+/// Smoked-glass confirmation dialog; pops `true` to delete, `false` to keep.
+class _DeleteScanDialog extends StatelessWidget {
+  const _DeleteScanDialog({required this.scan});
+
+  final SpotStorageUsage scan;
+
+  @override
+  Widget build(BuildContext context) {
+    return Dialog(
+      backgroundColor: Colors.transparent,
+      surfaceTintColor: Colors.transparent,
+      elevation: 0,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 400),
+        child: GlassPanel(
+          padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Flexible(
+                child: SingleChildScrollView(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Delete scan?',
+                        style: _labelStyle.copyWith(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Text(
+                        'The 3D scan of "${scan.title}" '
+                        '(${formatBytes(scan.glbBytes)}) '
+                        'will be removed. The spot is kept.',
+                        style: _labelStyle.copyWith(color: AsfColors.textMuted),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  AeroHardwareKey(
+                    icon: Icons.close,
+                    label: 'Cancel',
+                    ledColor: AsfColors.phosphorEmerald,
+                    onPressed: () => Navigator.of(context).pop(false),
+                  ),
+                  const SizedBox(width: 12),
+                  AeroHardwareKey(
+                    icon: Icons.delete_forever,
+                    label: 'Delete',
+                    active: true,
+                    onPressed: () => Navigator.of(context).pop(true),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }
