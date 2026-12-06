@@ -10,6 +10,7 @@ import 'package:mobile/core/theme/asf_theme.dart';
 import 'package:mobile/core/theme/motion.dart';
 import 'package:mobile/core/theme/widgets/aero_background.dart';
 import 'package:mobile/core/theme/widgets/aero_capacity_bar.dart';
+import 'package:mobile/core/theme/widgets/aero_hardware_key.dart';
 import 'package:mobile/core/theme/widgets/aero_top_bar.dart';
 import 'package:mobile/features/settings/data/settings_repository.dart';
 import 'package:mobile/features/spots/data/spot_providers.dart';
@@ -289,6 +290,9 @@ void main() {
     () async => (await database.select(database.walkSessions).get()).length,
   ))!;
 
+  AeroHardwareKey exportKey(WidgetTester tester) =>
+      tester.widget<AeroHardwareKey>(find.byKey(const Key('storage_export')));
+
   testWidgets('DATA section shows the three delete keys', (tester) async {
     await pump(tester, 1024 * 1024);
     await tester.scrollUntilVisible(
@@ -412,6 +416,41 @@ void main() {
     expect(File('${tmp.path}/scan.glb').existsSync(), isFalse);
     expect(find.text('0 walks \u00B7 0 readings'), findsOneWidget);
     expect(find.text('No scans stored.'), findsOneWidget);
+
+    // Nothing is left, so the export key is disabled with a hint.
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('storage_export')),
+      100,
+    );
+    expect(exportKey(tester).onPressed, isNull);
+    expect(find.text('Nothing to export'), findsOneWidget);
+  });
+
+  testWidgets('EXPORT DATA is enabled while any data exists', (tester) async {
+    await pump(tester, 1024 * 1024);
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('storage_export')),
+      100,
+    );
+    expect(exportKey(tester).onPressed, isNotNull);
+    expect(find.byKey(const Key('storage_export_hint')), findsNothing);
+  });
+
+  test('hasExportableData counts walks, readings, spots and files', () {
+    const spot = SpotStorageUsage(
+      spotId: 1,
+      title: 'A',
+      glbBytes: 0,
+      photoBytes: 0,
+    );
+    expect(hasExportableData(const StorageUsage([])), isFalse);
+    expect(
+      hasExportableData(const StorageUsage([], walkDataBytes: 40960)),
+      isFalse,
+    );
+    expect(hasExportableData(const StorageUsage([], walkCount: 1)), isTrue);
+    expect(hasExportableData(const StorageUsage([], readingCount: 1)), isTrue);
+    expect(hasExportableData(const StorageUsage([spot])), isTrue);
   });
 
   for (final key in const ['storage_delete_walks', 'storage_delete_all']) {
@@ -493,6 +532,29 @@ void main() {
         await tester.tap(find.text('Cancel'));
         await tester.pump(const Duration(milliseconds: 300));
       }
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  for (final size in const [Size(320, 640), Size(640, 320)]) {
+    testWidgets('empty state with disabled export fits '
+        '${size.width.toInt()}x${size.height.toInt()} with 1.3x text', (
+      tester,
+    ) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+      await pump(tester, 1024 * 1024, liveCounts: true);
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('storage_export_hint')),
+        100,
+      );
+      await tester.pump();
+      expect(find.text('Nothing to export'), findsOneWidget);
+      expect(exportKey(tester).onPressed, isNull);
       expect(tester.takeException(), isNull);
     });
   }

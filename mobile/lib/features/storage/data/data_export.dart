@@ -70,6 +70,19 @@ String encodeCsv(List<String> header, List<List<Object?>> rows) {
   return out.toString();
 }
 
+/// Longest time the Storage screen waits for an export before it gives up
+/// and shows an error.
+const Duration exportTimeout = Duration(seconds: 60);
+
+/// Thrown by [DataExporter.export] when every table is empty, so there is
+/// nothing to put in the zip.
+class NothingToExportException implements Exception {
+  const NothingToExportException();
+
+  @override
+  String toString() => 'Nothing to export';
+}
+
 /// Steps of an export, in order.
 enum ExportStage { reading, compressing }
 
@@ -129,6 +142,10 @@ class DataExporter {
   /// Builds the export zip. With [includeMedia], the photo and scan files
   /// referenced by `spots` are added under `photos/` and `scans/`; missing
   /// files are skipped and listed in `README.txt`.
+  ///
+  /// Throws [NothingToExportException] (and writes no zip) when every table
+  /// is empty. Photos and scans are only referenced by spots, so an empty
+  /// database also means no media.
   Future<DataExportResult> export({
     bool includeMedia = false,
     void Function(ExportProgress progress)? onProgress,
@@ -146,6 +163,9 @@ class DataExporter {
       onProgress?.call(
         ExportProgress(ExportStage.reading, (index + 1) / tables.length),
       );
+    }
+    if (dumps.every((t) => t.rows.isEmpty)) {
+      throw const NothingToExportException();
     }
     final media = includeMedia ? await _mediaRefs() : const <_MediaRef>[];
 
