@@ -131,8 +131,10 @@ void main() {
   late FakeRepo repo;
   late FakePhotos photos;
   late Directory tmp;
+  late StreamController<double?> nowDb;
 
   setUp(() {
+    nowDb = StreamController<double?>.broadcast();
     audio = FakeAudio();
     location = FakeLocation(fix(5));
     repo = FakeRepo();
@@ -142,11 +144,13 @@ void main() {
 
   tearDown(() {
     audio.controller.close();
+    nowDb.close();
     tmp.deleteSync(recursive: true);
   });
 
   List<Override> overrides() => [
     audioLevelServiceProvider.overrideWithValue(audio),
+    liveNowDbProvider.overrideWith((ref) => nowDb.stream),
     locationServiceProvider.overrideWithValue(location),
     spotRepositoryProvider.overrideWith((ref) async => repo),
     photoServiceProvider.overrideWith((ref) async => photos),
@@ -365,6 +369,10 @@ void main() {
         setSurface(tester, size);
         location.result = fix(40);
         await pump(tester, textScale: 1.3);
+        nowDb.add(123.4);
+        await tester.pump();
+        await tester.pump();
+        expect(find.byKey(QuickPinScreen.nowKey), findsOneWidget);
         expect(tester.takeException(), isNull);
 
         // Show the photo frame and the longest error strip too.
@@ -448,6 +456,72 @@ void main() {
       expect(spot.tag, SpotTag.study);
       expect(spot.notes, 'Hush');
       expect(spot.dbAvg, closeTo(47.5, 1e-9));
+    });
+
+    Finder inLcd(Key key, String text) =>
+        find.descendant(of: find.byKey(key), matching: find.text(text));
+
+    testWidgets('NOW follows the instant stream; saved spot still uses LEQ', (
+      tester,
+    ) async {
+      await pump(tester);
+      expect(find.text('Saved value: LEQ (4 s average)'), findsOneWidget);
+      expect(inLcd(QuickPinScreen.nowKey, '--'), findsOneWidget);
+      expect(inLcd(QuickPinScreen.levelKey, '48'), findsOneWidget);
+
+      nowDb.add(62.4);
+      await tester.pump();
+      await tester.pump();
+      expect(inLcd(QuickPinScreen.nowKey, '62'), findsOneWidget);
+
+      nowDb.add(81);
+      await tester.pump();
+      await tester.pump();
+      expect(inLcd(QuickPinScreen.nowKey, '81'), findsOneWidget);
+      expect(inLcd(QuickPinScreen.levelKey, '48'), findsOneWidget);
+
+      nowDb.add(double.negativeInfinity);
+      await tester.pump();
+      await tester.pump();
+      expect(inLcd(QuickPinScreen.nowKey, '--'), findsOneWidget);
+
+      nowDb.add(30);
+      await tester.pump();
+      await tester.pump();
+      expect(inLcd(QuickPinScreen.nowKey, '30'), findsOneWidget);
+      nowDb.add(null);
+      await tester.pump();
+      await tester.pump();
+      expect(inLcd(QuickPinScreen.nowKey, '--'), findsOneWidget);
+
+      nowDb.add(90);
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.text('Save spot'));
+      await tester.pump();
+      await tester.pump();
+      expect(repo.created.single.dbAvg, closeTo(47.5, 1e-9));
+    });
+
+    testWidgets('NOW sits beside LEQ when wide and above it when narrow', (
+      tester,
+    ) async {
+      // 320x640: one column, 288 px wide -> side by side.
+      setSurface(tester, const Size(320, 640));
+      await pump(tester);
+      var now = tester.getRect(find.byKey(QuickPinScreen.nowKey));
+      var leq = tester.getRect(find.byKey(QuickPinScreen.levelKey));
+      expect(now.top, leq.top);
+      expect(now.right, lessThanOrEqualTo(leq.left));
+
+      // 640x320: two columns, the left one is too narrow -> stacked.
+      setSurface(tester, const Size(640, 320));
+      await tester.pump();
+      now = tester.getRect(find.byKey(QuickPinScreen.nowKey));
+      leq = tester.getRect(find.byKey(QuickPinScreen.levelKey));
+      expect(now.left, leq.left);
+      expect(now.bottom, lessThanOrEqualTo(leq.top));
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('shows a retry message for poor accuracy and saves nothing', (
