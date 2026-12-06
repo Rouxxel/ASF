@@ -70,24 +70,33 @@ class _FixedThreshold extends StorageThresholdNotifier {
   Future<int> build() async => 1024 * 1024 * 1024;
 }
 
-/// Records shared files and their zip entries at share time.
+/// Records shared files and their zip entries at share time, and whether the
+/// export progress dialog was still in the tree when the share sheet opened.
 class _FakeSharer implements ExportSharer {
+  _FakeSharer({this.progressDialogShown});
+
+  /// Called at share time; true when the progress dialog is still shown.
+  final bool Function()? progressDialogShown;
+
   final List<String> paths = [];
   final List<List<String>> entries = [];
+  final List<bool> dialogShownAtShare = [];
 
   @override
   Future<void> shareFile(File file) async {
+    if (progressDialogShown case final shown?) dialogShownAtShare.add(shown());
     paths.add(file.path);
     entries.add([for (final f in readZip(file).files) f.name]);
   }
 }
 
-/// Export that waits for [gate] (to keep the progress dialog open) or fails.
+/// Export that waits for [gate] (to keep the progress dialog open) or fails
+/// with [error] (any object, so errors that are not exceptions are covered).
 class _ControlledExporter implements DataExporter {
   _ControlledExporter({this.gate, this.error});
 
   final Completer<void>? gate;
-  final Exception? error;
+  final Object? error;
 
   @override
   String get exportDir => '';
@@ -331,6 +340,7 @@ void main() {
   });
 
   test('CSV columns follow the drift table metadata', () async {
+    await seed();
     final result = await exporter().export();
     final archive = readZip(result.zip);
     for (final table in database.allTables) {
@@ -338,9 +348,43 @@ void main() {
       final rows = parseCsv(
         entryText(archive, '${exportFileBaseNames[name] ?? name}.csv'),
       );
-      expect(rows, hasLength(1), reason: table.actualTableName);
-      expect(rows.single, [for (final c in table.$columns) c.name]);
+      expect(rows.first, [
+        for (final c in table.$columns) c.name,
+      ], reason: table.actualTableName);
     }
+  });
+
+  test('an empty database gives "nothing to export" and no zip', () async {
+    await expectLater(
+      exporter().export(includeMedia: true),
+      throwsA(
+        isA<NothingToExportException>().having(
+          (e) => e.toString(),
+          'message',
+          'Nothing to export',
+        ),
+      ),
+    );
+    expect(Directory(exportDir).listSync(), isEmpty);
+  });
+
+  test('one-off readings alone are exported', () async {
+    await database
+        .into(database.soundReadings)
+        .insert(
+          db.SoundReadingsCompanion.insert(
+            latitude: 1,
+            longitude: 2,
+            accuracyM: 3,
+            dbAvg: 50,
+            dbMin: 40,
+            dbMax: 60,
+            recordedAt: DateTime(2025, 1, 1),
+          ),
+        );
+    final result = await exporter().export();
+    expect(result.rowCounts['sound_readings.csv'], 1);
+    expect(result.zip.existsSync(), isTrue);
   });
 
   test('includes referenced photos and scans; lists missing ones', () async {
@@ -377,6 +421,7 @@ void main() {
     await stale.create(recursive: true);
     final other = File(p.join(exportDir, 'keep.txt'));
     await other.create();
+    await seed();
     await exporter().export();
     expect(stale.existsSync(), isFalse);
     expect(other.existsSync(), isTrue);
@@ -402,14 +447,13 @@ void main() {
       WidgetTester tester, {
       required ExportSharer sharer,
       DataExporter? fakeExporter,
+      StorageUsage usage = const StorageUsage([], walkCount: 1),
     }) async {
       final container = ProviderContainer(
         overrides: [
           spotRepositoryProvider.overrideWith((ref) async => repo),
           appPathsProvider.overrideWith((ref) async => AppPaths(tmp.path)),
-          storageUsageProvider.overrideWith(
-            (ref) async => const StorageUsage([]),
-          ),
+          storageUsageProvider.overrideWith((ref) async => usage),
           storageThresholdBytesProvider.overrideWith(_FixedThreshold.new),
           dataExporterProvider.overrideWith(
             (ref) async => fakeExporter ?? exporter(),
@@ -499,6 +543,102 @@ void main() {
       expect(find.textContaining('disk full'), findsOneWidget);
       expect(find.text('Exporting data'), findsNothing);
       expect(sharer.paths, isEmpty);
+    });
+
+    Future<void> confirmExport(WidgetTester tester) async {
+      await openExport(tester);
+      await tester.tap(find.byKey(const Key('export_confirm')));
+      await tester.pump(const Duration(milliseconds: 300));
+      await settle(tester);
+    }
+
+    // Regression for the device hang: the dialog used to be closed with an
+    // animated pop() in the same frame that started the share sheet, so the
+    // activity paused with "Writing zip..." still on screen.
+    testWidgets('progress dialog is gone before the share sheet opens', (
+      tester,
+    ) async {
+      await tester.runAsync(seed);
+      final sharer = _FakeSharer(
+        progressDialogShown: () =>
+            find.text('Exporting data').evaluate().isNotEmpty,
+      );
+      await pump(tester, sharer: sharer);
+      await confirmExport(tester);
+      expect(sharer.dialogShownAtShare, [false]);
+      expect(find.text('Exporting data'), findsNothing);
+    });
+
+    testWidgets('a failure in the zip step closes the dialog with an error', (
+      tester,
+    ) async {
+      await tester.runAsync(() async {
+        await seed();
+        // A folder where the zip should go makes the zip isolate throw.
+        await Directory(p.join(exportDir, exportFileName(exportTime)))
+            .create(recursive: true);
+      });
+      final sharer = _FakeSharer();
+      await pump(tester, sharer: sharer);
+      await confirmExport(tester);
+      expect(find.text('Exporting data'), findsNothing);
+      expect(find.textContaining('Could not export'), findsOneWidget);
+      expect(sharer.paths, isEmpty);
+    });
+
+    testWidgets('an error that is not an Exception also shows a message', (
+      tester,
+    ) async {
+      await pump(
+        tester,
+        sharer: _FakeSharer(),
+        fakeExporter: _ControlledExporter(error: StateError('broken')),
+      );
+      await confirmExport(tester);
+      expect(find.text('Exporting data'), findsNothing);
+      expect(find.textContaining('broken'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('an export that never finishes times out after 60 s', (
+      tester,
+    ) async {
+      final sharer = _FakeSharer();
+      await pump(
+        tester,
+        sharer: sharer,
+        fakeExporter: _ControlledExporter(gate: Completer<void>()),
+      );
+      await confirmExport(tester);
+      expect(find.text('Exporting data'), findsOneWidget);
+      await tester.pump(exportTimeout - const Duration(seconds: 5));
+      expect(find.text('Exporting data'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Exporting data'), findsNothing);
+      expect(find.text('Could not export: timed out'), findsOneWidget);
+      expect(sharer.paths, isEmpty);
+    });
+
+    testWidgets('an empty database reached by a stale screen says so', (
+      tester,
+    ) async {
+      final sharer = _FakeSharer();
+      await pump(tester, sharer: sharer);
+      await confirmExport(tester);
+      expect(find.text('Exporting data'), findsNothing);
+      expect(find.text('Nothing to export'), findsOneWidget);
+      expect(sharer.paths, isEmpty);
+    });
+
+    testWidgets('EXPORT DATA is disabled when there is nothing to export', (
+      tester,
+    ) async {
+      await pump(tester, sharer: _FakeSharer(), usage: const StorageUsage([]));
+      await openExport(tester);
+      expect(find.text('Export data?'), findsNothing);
+      expect(find.byKey(const Key('storage_export_hint')), findsOneWidget);
+      expect(find.text('Nothing to export'), findsOneWidget);
     });
 
     for (final size in const [Size(320, 640), Size(640, 320)]) {

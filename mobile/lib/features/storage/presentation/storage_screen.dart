@@ -38,6 +38,16 @@ String formatBytes(int bytes) {
   return '$bytes B';
 }
 
+/// Whether [usage] has anything the export would write: walks, readings
+/// (including one-off readings), spots (which own the scan waypoints), or
+/// photo and scan files.
+bool hasExportableData(StorageUsage usage) =>
+    usage.walkCount > 0 ||
+    usage.readingCount > 0 ||
+    usage.spots.isNotEmpty ||
+    usage.photoBytes > 0 ||
+    usage.glbBytes > 0;
+
 /// Deletes the `.glb` file of spot [spotId] and clears its `glb_path` and
 /// `glb_size_bytes`. The spot itself and its photo are kept.
 Future<void> deleteScan(WidgetRef ref, int spotId) async {
@@ -348,8 +358,20 @@ class _Body extends ConsumerWidget {
                 icon: Icons.ios_share,
                 label: 'EXPORT DATA',
                 ledColor: AsfColors.phosphorEmerald,
-                onPressed: () => _runExport(context),
+                onPressed: hasExportableData(usage)
+                    ? () => _runExport(context)
+                    : null,
               ),
+              if (!hasExportableData(usage))
+                const Padding(
+                  padding: EdgeInsets.only(top: 6),
+                  child: Text(
+                    'Nothing to export',
+                    key: Key('storage_export_hint'),
+                    textAlign: TextAlign.center,
+                    style: _mutedStyle,
+                  ),
+                ),
               const SizedBox(height: 10),
               _deleteKeys(context, ref),
             ],
@@ -394,52 +416,72 @@ class _Body extends ConsumerWidget {
 
   /// Asks whether to include photos and scans, builds the export zip with a
   /// progress dialog, opens the share sheet and deletes the zip afterwards.
+  ///
+  /// Every failure (including errors, not just exceptions, and the
+  /// [exportTimeout]) closes the progress dialog and shows a message. The
+  /// dialog is removed by identity and a frame without it is rendered
+  /// before the share sheet opens: Android pauses the activity as soon as
+  /// the sheet starts, so a dialog still in its exit transition would stay
+  /// on screen.
   Future<void> _runExport(BuildContext context) async {
     final container = ProviderScope.containerOf(context, listen: false);
     final messenger = ScaffoldMessenger.of(context);
-    final navigator = Navigator.of(context);
+    final navigator = Navigator.of(context, rootNavigator: true);
     final includeMedia = await showDialog<bool>(
       context: context,
       barrierColor: AsfColors.scrim,
       builder: (ctx) => const _ExportDialog(),
     );
-    if (includeMedia == null || !context.mounted) return;
+    if (includeMedia == null || !context.mounted || !navigator.mounted) {
+      return;
+    }
 
     final progress = ValueNotifier<ExportProgress>(
       const ExportProgress(ExportStage.reading, 0),
     );
-    var progressShown = true;
-    unawaited(
-      showDialog<void>(
-        context: context,
-        barrierDismissible: false,
-        barrierColor: AsfColors.scrim,
-        builder: (ctx) => _ExportProgressDialog(progress: progress),
-      ),
+    final progressRoute = DialogRoute<void>(
+      context: context,
+      themes: InheritedTheme.capture(from: context, to: navigator.context),
+      barrierDismissible: false,
+      barrierColor: AsfColors.scrim,
+      builder: (ctx) => _ExportProgressDialog(progress: progress),
     );
+    unawaited(navigator.push(progressRoute));
     void closeProgress() {
-      if (progressShown) {
-        progressShown = false;
-        navigator.pop();
-      }
+      if (progressRoute.isActive) navigator.removeRoute(progressRoute);
+    }
+
+    void showError(String text) {
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(text)));
     }
 
     File? zip;
+    var finished = false;
     try {
-      final exporter = await container.read(dataExporterProvider.future);
-      final result = await exporter.export(
-        includeMedia: includeMedia,
-        onProgress: (value) => progress.value = value,
-      );
+      final result = await () async {
+        final exporter = await container.read(dataExporterProvider.future);
+        return exporter.export(
+          includeMedia: includeMedia,
+          // An export abandoned after the timeout may still report progress.
+          onProgress: (value) {
+            if (!finished) progress.value = value;
+          },
+        );
+      }().timeout(exportTimeout);
       zip = result.zip;
       closeProgress();
+      await WidgetsBinding.instance.endOfFrame;
       await container.read(exportSharerProvider).shareFile(result.zip);
-    } on Exception catch (e) {
-      closeProgress();
-      messenger
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text('Could not export: $e')));
+    } on NothingToExportException {
+      showError('Nothing to export');
+    } on TimeoutException {
+      showError('Could not export: timed out');
+    } catch (e) {
+      showError('Could not export: $e');
     } finally {
+      finished = true;
       closeProgress();
       progress.dispose();
       final file = zip;
