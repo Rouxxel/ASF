@@ -112,6 +112,7 @@ flutter:
   assets:
     - assets/viewer/viewer.html
     - assets/viewer/LICENSE-three.txt
+    - assets/images/
 
   fonts:
     - family: Inter
