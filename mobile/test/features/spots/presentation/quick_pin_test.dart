@@ -6,6 +6,11 @@ import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mobile/core/services/app_paths.dart';
+import 'package:mobile/core/theme/asf_theme.dart';
+import 'package:mobile/core/theme/motion.dart';
+import 'package:mobile/core/theme/widgets/aero_background.dart';
+import 'package:mobile/core/theme/widgets/aero_toggle.dart';
+import 'package:mobile/core/theme/widgets/aero_top_bar.dart';
 import 'package:mobile/features/sensing/data/audio_level_service.dart';
 import 'package:mobile/features/sensing/data/audio_providers.dart';
 import 'package:mobile/features/sensing/data/location_providers.dart';
@@ -303,11 +308,22 @@ void main() {
   });
 
   group('QuickPinScreen', () {
-    Future<void> pump(WidgetTester tester) async {
+    Future<void> pump(WidgetTester tester, {double textScale = 1}) async {
       await tester.pumpWidget(
         ProviderScope(
-          overrides: overrides(),
-          child: const MaterialApp(home: QuickPinScreen()),
+          overrides: [
+            ...overrides(),
+            aeroMotionEnabledProvider.overrideWithValue(false),
+          ],
+          child: MaterialApp(
+            theme: asfTheme(),
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context)
+                  .copyWith(textScaler: TextScaler.linear(textScale)),
+              child: child!,
+            ),
+            home: const QuickPinScreen(),
+          ),
         ),
       );
       await tester.pump();
@@ -315,6 +331,105 @@ void main() {
       await tester.pump();
       await tester.pump();
     }
+
+    void setSurface(WidgetTester tester, Size size) {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+    }
+
+    testWidgets('uses the hardware header and LCD readout, no AppBar', (
+      tester,
+    ) async {
+      await pump(tester);
+
+      expect(find.byType(AppBar), findsNothing);
+      expect(find.byType(AeroTopBar), findsOneWidget);
+      expect(find.text('QUICK PIN'), findsOneWidget);
+      expect(find.text('MIC LIVE'), findsOneWidget);
+      expect(find.byType(AeroBackground), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(QuickPinScreen.levelKey),
+          matching: find.text('48'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.byType(AeroToggle), findsNWidgets(SpotTag.presets.length));
+      expect(find.byType(ChoiceChip), findsNothing);
+    });
+
+    for (final size in const [Size(320, 640), Size(640, 320)]) {
+      testWidgets('no overflow at ${size.width.toInt()}x${size.height.toInt()} '
+          'with 1.3x text', (tester) async {
+        setSurface(tester, size);
+        location.result = fix(40);
+        await pump(tester, textScale: 1.3);
+        expect(tester.takeException(), isNull);
+
+        // Show the photo frame and the longest error strip too.
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(QuickPinScreen)),
+        );
+        final controller = container.read(pinControllerProvider.notifier);
+        photos.path = 'photos/p.jpg';
+        await controller.capturePhoto();
+        await controller.save();
+        await tester.pump();
+        expect(container.read(pinControllerProvider).photoPath, isNotNull);
+        expect(
+          container.read(pinControllerProvider).error,
+          PinError.poorAccuracy,
+        );
+
+        // Scroll every list step by step so all content gets laid out.
+        var sawFrame = false;
+        var sawError = false;
+        var sawSave = false;
+        final lists = find.byType(ListView);
+        for (var i = 0; i < lists.evaluate().length; i++) {
+          for (var step = 0; step < 12; step++) {
+            sawFrame |= find
+                .byKey(QuickPinScreen.photoFrameKey)
+                .evaluate()
+                .isNotEmpty;
+            sawError |= find
+                .byKey(const Key('pin-error'))
+                .evaluate()
+                .isNotEmpty;
+            sawSave |= find.text('Save spot').evaluate().isNotEmpty;
+            expect(tester.takeException(), isNull);
+            await tester.drag(lists.at(i), const Offset(0, -150));
+            await tester.pump();
+          }
+        }
+        expect(sawFrame, isTrue);
+        expect(sawError, isTrue);
+        expect(sawSave, isTrue);
+        expect(tester.takeException(), isNull);
+      });
+    }
+
+    testWidgets('photo shows in a chrome frame and can be removed', (
+      tester,
+    ) async {
+      await pump(tester);
+      expect(find.byKey(QuickPinScreen.photoFrameKey), findsNothing);
+
+      photos.path = 'photos/p.jpg';
+      await tester.tap(find.text('Add photo (optional)'));
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.byKey(QuickPinScreen.photoFrameKey), findsOneWidget);
+      expect(find.text('Retake photo'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Remove photo'));
+      await tester.pump();
+
+      expect(find.byKey(QuickPinScreen.photoFrameKey), findsNothing);
+      expect(find.text('Add photo (optional)'), findsOneWidget);
+    });
 
     testWidgets('shows the live level and saves with a chosen tag', (
       tester,
