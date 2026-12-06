@@ -66,7 +66,29 @@ dev_dependencies:
   drift_dev: ^2.35.3
   build_runner: ^2.17.1
   mocktail: ^1.0.5
+  flutter_native_splash: ^2.4.8
+  flutter_launcher_icons: ^0.14.4
 
+# Native splash (AESTHETIC.md 7.F): dart run flutter_native_splash:create.
+flutter_native_splash:
+  color: "#070709"
+  image: assets/images/asf_init_icon.png
+  android_12:
+    color: "#070709"
+    image: assets/images/asf_init_icon.png
+    icon_background_color: "#070709"
+  android: true
+  ios: false
+  web: false
+
+# Launcher icon (Android only): dart run flutter_launcher_icons.
+flutter_launcher_icons:
+  android: true
+  ios: false
+  image_path: assets/images/asf_init_icon.png
+  adaptive_icon_background: "#070709"
+  adaptive_icon_foreground: assets/images/asf_init_icon.png
+  min_sdk_android: 21
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec
 
