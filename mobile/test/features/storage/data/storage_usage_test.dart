@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile/core/db/app_database.dart' as db;
 import 'package:mobile/core/services/app_paths.dart';
@@ -86,5 +87,70 @@ void main() {
     final usage = await calculateStorageUsage([], paths);
     expect(usage.spots, isEmpty);
     expect(usage.totalBytes, 0);
+  });
+
+  test('includes exact database and tile cache sizes in the total', () async {
+    await write('models/a.glb', 1000);
+    await write('asf.sqlite', 4096);
+    await write('asf.sqlite-wal', 512);
+    await write('asf.sqlite-shm', 64);
+    await write('asf.sqlite-journal', 8);
+    await write('other.sqlite', 999);
+    await write('tile_cache/a/1.tile', 300);
+    await write('tile_cache/a/b/2.tile', 700);
+    await write('tile_cache/index', 25);
+    final a = await repo.create(spot('A', glb: 'models/a.glb'));
+
+    final usage = await calculateStorageUsage(
+      [a],
+      paths,
+      counts: const WalkDataCounts(walks: 2, readings: 7),
+    );
+
+    expect(usage.walkDataBytes, 4096 + 512 + 64 + 8);
+    expect(usage.tileCacheBytes, 1025);
+    expect(usage.walkCount, 2);
+    expect(usage.readingCount, 7);
+    expect(usage.totalBytes, 1000 + 4680 + 1025);
+  });
+
+  test('missing database and tile cache folder count as 0', () async {
+    final usage = await calculateStorageUsage([], paths);
+    expect(usage.walkDataBytes, 0);
+    expect(usage.tileCacheBytes, 0);
+    expect(usage.walkCount, 0);
+    expect(usage.readingCount, 0);
+    expect(usage.totalBytes, 0);
+    expect(await directoryBytes(p.join(tmp.path, 'nope')), 0);
+  });
+
+  test('counts walks and readings in the database', () async {
+    expect((await countWalkData(database)).walks, 0);
+    final walk = await database
+        .into(database.walkSessions)
+        .insert(db.WalkSessionsCompanion.insert(startedAt: DateTime(2025)));
+    await database
+        .into(database.walkSessions)
+        .insert(db.WalkSessionsCompanion.insert(startedAt: DateTime(2025, 2)));
+    for (var i = 0; i < 3; i++) {
+      await database
+          .into(database.soundReadings)
+          .insert(
+            db.SoundReadingsCompanion.insert(
+              sessionId: Value(i == 0 ? null : walk),
+              latitude: 1,
+              longitude: 2,
+              accuracyM: 5,
+              dbAvg: 50,
+              dbMin: 40,
+              dbMax: 60,
+              recordedAt: DateTime(2025, 1, 1, 0, i),
+            ),
+          );
+    }
+
+    final counts = await countWalkData(database);
+    expect(counts.walks, 2);
+    expect(counts.readings, 3);
   });
 }

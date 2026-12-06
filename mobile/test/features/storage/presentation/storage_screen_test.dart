@@ -9,7 +9,9 @@ import 'package:mobile/features/settings/data/settings_repository.dart';
 import 'package:mobile/features/spots/data/spot_providers.dart';
 import 'package:mobile/features/spots/data/spot_repository.dart';
 import 'package:mobile/features/spots/domain/spot.dart';
+import 'package:mobile/features/storage/data/storage_usage.dart';
 import 'package:mobile/features/storage/presentation/storage_screen.dart';
+import 'package:path/path.dart' as p;
 
 class _FixedThreshold extends StorageThresholdNotifier {
   _FixedThreshold(this.value);
@@ -51,8 +53,16 @@ void main() {
     }))!;
   }
 
+  Future<void> writeFile(WidgetTester tester, String relative, int bytes) {
+    return tester.runAsync(() async {
+      final file = File(p.join(tmp.path, relative));
+      await file.parent.create(recursive: true);
+      await file.writeAsBytes(List.filled(bytes, 1));
+    });
+  }
+
   Future<void> settle(WidgetTester tester) async {
-    for (var i = 0; i < 5; i++) {
+    for (var i = 0; i < 20; i++) {
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 20)),
       );
@@ -65,6 +75,14 @@ void main() {
       overrides: [
         spotRepositoryProvider.overrideWith((ref) async => repo),
         appPathsProvider.overrideWith((ref) async => AppPaths(tmp.path)),
+        storageUsageProvider.overrideWith((ref) async {
+          final spots = await ref.watch(spotsProvider.future);
+          return calculateStorageUsage(
+            spots,
+            AppPaths(tmp.path),
+            counts: const WalkDataCounts(walks: 3, readings: 120),
+          );
+        }),
         storageThresholdBytesProvider.overrideWith(
           () => _FixedThreshold(threshold),
         ),
@@ -95,6 +113,55 @@ void main() {
     await pump(tester, 1024 * 1024);
     expect(find.byKey(const Key('storage_warning')), findsNothing);
     expect(find.text('Library'), findsOneWidget);
+  });
+
+  testWidgets('shows all four categories and the total', (tester) async {
+    await seed(tester, 2048);
+    await writeFile(tester, 'asf.sqlite', 3 * 1024);
+    await writeFile(tester, 'asf.sqlite-wal', 1024);
+    await writeFile(tester, 'tile_cache/a/tile1', 5 * 1024);
+    await pump(tester, 1024 * 1024);
+
+    String size(String key) {
+      final row = find.byKey(Key(key));
+      expect(row, findsOneWidget);
+      return find
+          .descendant(of: row, matching: find.byType(Text))
+          .evaluate()
+          .map((e) => (e.widget as Text).data)
+          .last!;
+    }
+
+    expect(find.text('3D scans'), findsOneWidget);
+    expect(find.text('Photos'), findsOneWidget);
+    expect(find.text('Walk data (sound levels and GPS)'), findsOneWidget);
+    expect(find.text('3 walks Â· 120 readings'), findsOneWidget);
+    expect(find.text('Map tile cache'), findsOneWidget);
+    expect(size('storage_scans'), '2.0 KB');
+    expect(size('storage_photos'), '0 B');
+    expect(size('storage_walk_data'), '4.0 KB');
+    expect(size('storage_tile_cache'), '5.0 KB');
+    expect(size('storage_breakdown_total'), '11.0 KB');
+    expect(find.text('11.0 KB of 1.0 MB'), findsOneWidget);
+  });
+
+  testWidgets('warning counts walk data and tile cache in the total', (
+    tester,
+  ) async {
+    await writeFile(tester, 'asf.sqlite', 1500);
+    await writeFile(tester, 'tile_cache/t', 1000);
+    await pump(tester, 2048);
+    expect(find.text('No scans stored.'), findsOneWidget);
+    expect(find.byKey(const Key('storage_warning')), findsOneWidget);
+  });
+
+  testWidgets('no warning when walk data and tile cache fit the threshold', (
+    tester,
+  ) async {
+    await writeFile(tester, 'asf.sqlite', 1500);
+    await writeFile(tester, 'tile_cache/t', 1000);
+    await pump(tester, 4096);
+    expect(find.byKey(const Key('storage_warning')), findsNothing);
   });
 
   testWidgets('delete removes the file and clears fields, keeping the spot', (
