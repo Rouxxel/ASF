@@ -35,6 +35,14 @@ class WalkScreen extends ConsumerStatefulWidget {
   /// Widest the portrait column grows.
   static const double _maxContentWidth = 640;
 
+  /// Notice shown once per walk when it starts.
+  static const String startWarning =
+      'For walking or cycling. Pause during train, car or bus rides; '
+      'GPS errors grow at those speeds.';
+
+  /// How long the [startWarning] snackbar stays up.
+  static const Duration startWarningDuration = Duration(seconds: 6);
+
   @override
   ConsumerState<WalkScreen> createState() => _WalkScreenState();
 
@@ -58,6 +66,21 @@ class _WalkScreenState extends ConsumerState<WalkScreen> {
 
   @override
   Widget build(BuildContext context) {
+    // A new session id means a new walk: warn once about vehicle travel.
+    ref.listen<int?>(walkControllerProvider.select((s) => s.sessionId), (
+      previous,
+      next,
+    ) {
+      if (next == null || next == previous) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text(WalkScreen.startWarning),
+            duration: WalkScreen.startWarningDuration,
+          ),
+        );
+    });
     final walk = ref.watch(walkControllerProvider);
     final physics = _knobHeld ? const NeverScrollableScrollPhysics() : null;
 
@@ -143,6 +166,9 @@ class _WalkScreenState extends ConsumerState<WalkScreen> {
   }
 
   static Widget _statusLed(WalkState walk) {
+    if (walk.isPausedForVehicle) {
+      return const AeroStatusLed(label: 'VEHICLE', color: AsfColors.amberPeak);
+    }
     if (walk.isPaused || walk.status == WalkStatus.pausedLowBattery) {
       return const AeroStatusLed(label: 'PAUSED', color: AsfColors.amberPeak);
     }
@@ -173,7 +199,8 @@ class _Deck extends ConsumerWidget {
         ref.read(micCalibrationOffsetProvider.notifier).setOffset(value);
 
     return _SecondTicker(
-      running: walk.isActive && !walk.isPaused,
+      // The timer is frozen during manual and vehicle pauses.
+      running: walk.isActive && walk.pausedAt == null,
       builder: (context) => AeroCarRadioDeck(
         calibrationOffset: offset,
         onCalibrationChanged: setOffset,
@@ -187,8 +214,13 @@ class _Deck extends ConsumerWidget {
               : Duration.zero,
         ),
         active: walk.isActive,
-        paused: walk.isPaused || walk.status == WalkStatus.pausedLowBattery,
+        paused:
+            walk.isPaused ||
+            walk.isPausedForVehicle ||
+            walk.status == WalkStatus.pausedLowBattery,
         onStart: controller.start,
+        // PAUSE resumes a manual pause; from running, low battery or
+        // vehicle pause it switches to a manual pause.
         onPauseResume: walk.isPaused ? controller.resume : controller.pause,
         onStop: controller.stop,
       ),

@@ -18,6 +18,7 @@ import 'package:mobile/features/sensing/domain/rolling_db_window.dart';
 import 'package:mobile/features/sensing/presentation/live_meter.dart';
 import 'package:mobile/features/settings/data/settings_repository.dart';
 import 'package:mobile/features/walk/presentation/car_radio_deck.dart';
+import 'package:mobile/features/walk/presentation/status_banner.dart';
 import 'package:mobile/features/walk/presentation/walk_controller.dart';
 import 'package:mobile/features/walk/presentation/walk_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -638,9 +639,9 @@ void main() {
   });
 
   for (final size in const [Size(320, 640), Size(640, 320)]) {
-    for (final active in [false, true]) {
+    for (final mode in const ['idle', 'paused', 'vehicle']) {
       testWidgets('no overflow at ${size.width.toInt()}x${size.height.toInt()} '
-          'with 1.3x text (${active ? 'paused' : 'idle'})', (tester) async {
+          'with 1.3x text ($mode)', (tester) async {
         await pumpWalk(
           tester,
           size: size,
@@ -648,9 +649,11 @@ void main() {
           stats: const DbStats(leq: 62.4, min: 48, max: 103),
           nowDb: 103.4,
           clock: () => DateTime(2026, 1, 1, 12, 34, 56),
-          initial: active
+          initial: mode != 'idle'
               ? WalkState(
-                  status: WalkStatus.paused,
+                  status: mode == 'vehicle'
+                      ? WalkStatus.pausedVehicle
+                      : WalkStatus.paused,
                   sessionId: 1,
                   startedAt: DateTime(2026, 1, 1, 12),
                   pausedAt: DateTime(2026, 1, 1, 12, 34, 56),
@@ -664,6 +667,9 @@ void main() {
                 ),
         );
         expect(tester.takeException(), isNull);
+        if (mode == 'vehicle') {
+          expect(find.text(StatusBanner.vehicleMessage), findsOneWidget);
+        }
         await tester.ensureVisible(find.text('REJECTED'));
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
@@ -671,6 +677,122 @@ void main() {
       });
     }
   }
+
+  testWidgets('START shows the vehicle warning once per walk', (tester) async {
+    final (fake, _) = await pumpWalk(
+      tester,
+      clock: () => DateTime(2026, 1, 1, 12),
+    );
+    final warning = find.text(WalkScreen.startWarning);
+    expect(warning, findsNothing);
+
+    await tapVisible(tester, find.byKey(AeroCarRadioDeck.startKey));
+    expect(warning, findsOneWidget);
+    await tester.pump(WalkScreen.startWarningDuration);
+    await tester.pumpAndSettle();
+    expect(warning, findsNothing);
+
+    // Pausing and resuming the same walk does not warn again.
+    await tapVisible(tester, find.byKey(AeroCarRadioDeck.pauseKey));
+    await tapVisible(tester, find.byKey(AeroCarRadioDeck.pauseKey));
+    expect(fake.resumes, 1);
+    expect(warning, findsNothing);
+
+    // A new walk warns again.
+    await tapVisible(tester, find.byKey(AeroCarRadioDeck.stopKey));
+    await tapVisible(tester, find.byKey(AeroCarRadioDeck.startKey));
+    expect(fake.starts, 2);
+    expect(warning, findsOneWidget);
+  });
+
+  group('vehicle pause', () {
+    final start = DateTime(2026, 1, 1, 12);
+    WalkState vehicle() => WalkState(
+      status: WalkStatus.pausedVehicle,
+      sessionId: 1,
+      startedAt: start,
+      pausedAt: start.add(const Duration(seconds: 42)),
+    );
+
+    testWidgets('shows the banner and VEHICLE LED, lights PAUSE and freezes '
+        'the timer', (tester) async {
+      final semantics = tester.ensureSemantics();
+      var now = start.add(const Duration(minutes: 1));
+      await pumpWalk(tester, initial: vehicle(), clock: () => now);
+
+      expect(
+        find.text(
+          'Moving faster than a bike: logging paused. '
+          'GPS is unreliable at vehicle speed.',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        tester.getBottomLeft(find.text(StatusBanner.vehicleMessage)).dy,
+        lessThan(tester.getTopLeft(find.byType(AeroCarRadioDeck)).dy),
+      );
+      final led = tester.widget<AeroStatusLed>(find.byType(AeroStatusLed));
+      expect(led.label, 'VEHICLE');
+      expect(led.active, isTrue);
+      expect(find.text('PAUSED'), findsNothing);
+      expectKeys(
+        tester,
+        start: (enabled: false, lit: true),
+        pause: (enabled: true, lit: true),
+        stop: (enabled: true, lit: false),
+      );
+      expect(visualizer(tester).idle, isTrue);
+
+      expect(find.text('00:00:42'), findsOneWidget);
+      now = start.add(const Duration(minutes: 5));
+      await tester.pump(const Duration(seconds: 2));
+      expect(find.text('00:00:42'), findsOneWidget);
+      semantics.dispose();
+    });
+
+    testWidgets('PAUSE switches to a manual pause', (tester) async {
+      final semantics = tester.ensureSemantics();
+      final (fake, container) = await pumpWalk(
+        tester,
+        initial: vehicle(),
+        clock: () => start.add(const Duration(minutes: 1)),
+      );
+      await tapVisible(tester, find.byKey(AeroCarRadioDeck.pauseKey));
+      expect(fake.pauses, 1);
+      expect(fake.resumes, 0);
+      final walk = container.read(walkControllerProvider);
+      expect(walk.status, WalkStatus.paused);
+      expect(walk.pausedAt, vehicle().pausedAt);
+      expect(find.text('PAUSED'), findsOneWidget);
+      expect(find.text(StatusBanner.vehicleMessage), findsNothing);
+      expectKeys(
+        tester,
+        start: (enabled: false, lit: true),
+        pause: (enabled: true, lit: true),
+        stop: (enabled: true, lit: false),
+      );
+      semantics.dispose();
+    });
+
+    testWidgets('STOP returns every key to idle', (tester) async {
+      final semantics = tester.ensureSemantics();
+      final (fake, _) = await pumpWalk(
+        tester,
+        initial: vehicle(),
+        clock: () => start.add(const Duration(minutes: 1)),
+      );
+      await tapVisible(tester, find.byKey(AeroCarRadioDeck.stopKey));
+      expect(fake.stops, 1);
+      expect(find.text(StatusBanner.vehicleMessage), findsNothing);
+      expectKeys(
+        tester,
+        start: (enabled: true, lit: false),
+        pause: (enabled: false, lit: false),
+        stop: (enabled: false, lit: false),
+      );
+      semantics.dispose();
+    });
+  });
 
   test('formatElapsed pads and clamps', () {
     expect(formatElapsed(Duration.zero), '00:00:00');

@@ -8,6 +8,8 @@ import '../../sensing/data/audio_level_service.dart';
 import '../../sensing/data/audio_providers.dart';
 import '../../sensing/data/location_providers.dart';
 import '../../sensing/data/location_service.dart';
+import '../../sensing/data/motion_service.dart';
+import '../../sensing/domain/fix_filter.dart';
 import '../../sensing/domain/paired_reading.dart';
 import '../../sensing/domain/reading_gate.dart';
 import '../../sensing/domain/rolling_db_window.dart';
@@ -19,10 +21,27 @@ const Duration kLogInterval = Duration(seconds: 3);
 /// Logging pauses while the battery is below this percentage.
 const int kLowBatteryPercent = 15;
 
+/// Speed in m/s (about 29 km/h, faster than a bike) above which a running
+/// walk pauses for vehicle travel.
+const double kVehicleSpeedMps = 8.0;
+
+/// How long every fix must stay at or below [kVehicleSpeedMps] before a
+/// vehicle pause lifts.
+const Duration kVehicleResumeAfter = Duration(seconds: 20);
+
 /// [paused] is a pause the user asked for; [pausedLowBattery] is applied
-/// and lifted automatically by the battery level. Both keep the session open
-/// and the sensors running, and neither saves readings.
-enum WalkStatus { idle, running, paused, pausedLowBattery, error }
+/// and lifted automatically by the battery level; [pausedVehicle] is applied
+/// when an accepted fix is faster than [kVehicleSpeedMps] and lifted after
+/// [kVehicleResumeAfter] at walking speed. All keep the session open and the
+/// sensors running, and none saves readings.
+enum WalkStatus {
+  idle,
+  running,
+  paused,
+  pausedLowBattery,
+  pausedVehicle,
+  error,
+}
 
 /// Why a walk could not start or had to stop.
 enum WalkError {
@@ -54,7 +73,8 @@ class WalkState {
   /// Readings stored in the current (or last) walk.
   final int saved;
 
-  /// Readings dropped by the accuracy gate in the current (or last) walk.
+  /// Readings dropped by the speed or accuracy gate in the current (or last)
+  /// walk.
   final int rejected;
 
   /// Rejections since the last saved reading. A UI can show a weak GPS
@@ -64,23 +84,28 @@ class WalkState {
   /// Set when [status] is [WalkStatus.error].
   final WalkError? error;
 
-  /// Total length of the manual pauses that have already ended.
+  /// Total length of the manual and vehicle pauses that have already ended.
   final Duration pausedDuration;
 
-  /// When the current manual pause began; null unless [status] is
-  /// [WalkStatus.paused].
+  /// When the current manual or vehicle pause began; null unless [status]
+  /// is [WalkStatus.paused] or [WalkStatus.pausedVehicle].
   final DateTime? pausedAt;
 
-  /// True while a session is open: running or paused for either reason.
+  /// True while a session is open: running or paused for any reason.
   bool get isActive =>
       status == WalkStatus.running ||
       status == WalkStatus.paused ||
-      status == WalkStatus.pausedLowBattery;
+      status == WalkStatus.pausedLowBattery ||
+      status == WalkStatus.pausedVehicle;
 
   /// True while the user has paused the walk.
   bool get isPaused => status == WalkStatus.paused;
 
-  /// Walk time at [now], excluding manual pauses. Frozen while paused.
+  /// True while the walk is paused because of vehicle speed.
+  bool get isPausedForVehicle => status == WalkStatus.pausedVehicle;
+
+  /// Walk time at [now], excluding manual and vehicle pauses. Frozen while
+  /// paused that way.
   /// Zero when the walk has no start time.
   Duration elapsedAt(DateTime now) {
     final start = startedAt;
@@ -126,18 +151,40 @@ final walkControllerProvider = NotifierProvider<WalkController, WalkState>(
   WalkController.new,
 );
 
-/// Runs a walk: starts the sensors, then every [kLogInterval] pairs the
-/// latest windowed dB and instant NOW level with the latest GPS fix and
-/// stores it when the fix is accurate enough.
+/// Runs a walk: starts the sensors, passes every GPS fix through the speed
+/// gate and stationary filter ([FixFilter]), then every [kLogInterval] pairs
+/// the latest windowed dB and instant NOW level with the latest filtered fix
+/// and stores it when the fix is accurate enough. A fix rejected by the gate
+/// counts as a rejected reading.
+///
+/// Every accepted fix is also checked for vehicle speed (Doppler when valid,
+/// otherwise the speed implied by the previous accepted fix): above
+/// [kVehicleSpeedMps] a running walk switches to
+/// [WalkStatus.pausedVehicle] at once and returns to running after
+/// [kVehicleResumeAfter] of accepted fixes at or below it.
 class WalkController extends Notifier<WalkState> {
   Timer? _timer;
   StreamSubscription<DbStats>? _statsSub;
   StreamSubscription<double?>? _nowSub;
   StreamSubscription<LocationFix>? _positionSub;
   StreamSubscription<int>? _batterySub;
+  StreamSubscription<bool>? _motionSub;
+  final FixFilter _filter = FixFilter();
   DbStats? _latestStats;
   double? _latestNowDb;
+
+  /// Latest filtered fix; null before the first fix or when the latest fix
+  /// was rejected by the speed gate ([_latestRejected]).
   LocationFix? _latestFix;
+  bool _latestRejected = false;
+
+  /// Whether the device is lying still; false until the motion service
+  /// reports, so no fix is pinned before then.
+  bool _still = false;
+
+  /// Clock time of the first accepted slow fix in the current run of slow
+  /// fixes during a vehicle pause; null when there is none.
+  DateTime? _slowSince;
   bool _starting = false;
   bool _ticking = false;
   bool _lowBattery = false;
@@ -157,6 +204,10 @@ class WalkController extends Notifier<WalkState> {
       _latestStats = null;
       _latestNowDb = null;
       _latestFix = null;
+      _latestRejected = false;
+      _still = false;
+      _slowSince = null;
+      _filter.reset();
       _lowBattery = false;
 
       final audioResult = await audio.start();
@@ -187,10 +238,11 @@ class WalkController extends Notifier<WalkState> {
         (db) => _latestNowDb = db != null && db.isFinite ? db : null,
         onError: (_) {},
       );
-      _positionSub = positions.stream!.listen(
-        (f) => _latestFix = f,
-        onError: (_) {},
-      );
+      _positionSub = positions.stream!.listen(_onFix, onError: (_) {});
+      _motionSub = ref
+          .read(motionServiceProvider)
+          .still
+          .listen((still) => _still = still, onError: (_) {});
       _batterySub = ref
           .read(batteryServiceProvider)
           .levelStream
@@ -218,8 +270,9 @@ class WalkController extends Notifier<WalkState> {
   /// waiting for the platform: on some devices the microphone cancel
   /// completes late or never, and that must not keep the walk open.
   ///
-  /// Works from any active status, including [WalkStatus.paused]; a pause
-  /// still in progress is added to [WalkState.pausedDuration].
+  /// Works from any active status, including [WalkStatus.paused] and
+  /// [WalkStatus.pausedVehicle]; a pause still in progress is added to
+  /// [WalkState.pausedDuration].
   Future<db.WalkSession?> stop() async {
     final id = state.sessionId;
     if (id == null) return null;
@@ -237,15 +290,19 @@ class WalkController extends Notifier<WalkState> {
   /// Pauses the walk. The session stays open and the sensors keep running
   /// for the live display, but no readings are saved and the elapsed time
   /// stops. Does nothing unless the walk is running or paused for low
-  /// battery.
+  /// battery or vehicle speed; a vehicle pause becomes a manual pause that
+  /// continues the frozen time.
   void pause() {
     final status = state.status;
-    if (status != WalkStatus.running && status != WalkStatus.pausedLowBattery) {
+    if (status != WalkStatus.running &&
+        status != WalkStatus.pausedLowBattery &&
+        status != WalkStatus.pausedVehicle) {
       return;
     }
+    if (status == WalkStatus.pausedVehicle) _resetFixFilter();
     state = state.copyWith(
       status: WalkStatus.paused,
-      pausedAt: ref.read(walkClockProvider)(),
+      pausedAt: state.pausedAt ?? ref.read(walkClockProvider)(),
     );
   }
 
@@ -272,8 +329,8 @@ class WalkController extends Notifier<WalkState> {
     state = WalkState(status: WalkStatus.error, error: error);
   }
 
-  /// Applies and lifts the low battery pause. A manual pause is left alone;
-  /// [resume] uses the latest battery level.
+  /// Applies and lifts the low battery pause. A manual or vehicle pause is
+  /// left alone; leaving it uses the latest battery level.
   void _onBattery(int level) {
     _lowBattery = level < kLowBatteryPercent;
     if (_lowBattery) {
@@ -285,14 +342,76 @@ class WalkController extends Notifier<WalkState> {
     }
   }
 
+  /// Filters a raw fix, keeps it for the next reading and applies or lifts
+  /// the vehicle pause.
+  void _onFix(LocationFix raw) {
+    final result = _filter.process(raw, still: _still);
+    final fix = result.fix;
+    _latestFix = fix;
+    _latestRejected = fix == null;
+    if (fix == null) {
+      // A rejected fix does not count as slow.
+      _slowSince = null;
+      return;
+    }
+    final speed = result.gate.speedMps;
+    switch (state.status) {
+      case WalkStatus.running:
+        if (speed != null && speed > kVehicleSpeedMps) _enterVehiclePause();
+      case WalkStatus.pausedVehicle:
+        _trackVehicleResume(speed);
+      default:
+        break;
+    }
+  }
+
+  void _enterVehiclePause() {
+    _resetFixFilter();
+    _latestFix = null;
+    _latestRejected = false;
+    state = state.copyWith(
+      status: WalkStatus.pausedVehicle,
+      pausedAt: ref.read(walkClockProvider)(),
+    );
+  }
+
+  /// Lifts the vehicle pause once accepted fixes have stayed at or below
+  /// [kVehicleSpeedMps] for [kVehicleResumeAfter]. A fix without a speed
+  /// (the first after a filter reset) neither starts nor breaks the run.
+  void _trackVehicleResume(double? speed) {
+    if (speed == null) return;
+    if (speed > kVehicleSpeedMps) {
+      _slowSince = null;
+      return;
+    }
+    final now = ref.read(walkClockProvider)();
+    final since = _slowSince ??= now;
+    if (now.difference(since) < kVehicleResumeAfter) return;
+    _resetFixFilter();
+    state = state.copyWith(
+      status: _lowBattery ? WalkStatus.pausedLowBattery : WalkStatus.running,
+      pausedDuration: _pausedTotal(now),
+      clearPausedAt: true,
+    );
+  }
+
+  /// Starts the fix filter over, so fixes from before a vehicle pause
+  /// change are not used as the speed reference.
+  void _resetFixFilter() {
+    _filter.reset();
+    _slowSince = null;
+  }
+
   Future<void> _tick() async {
     if (_ticking || state.status != WalkStatus.running) return;
     final stats = _latestStats;
     final fix = _latestFix;
     final id = state.sessionId;
-    if (stats == null || fix == null || id == null) return;
+    if (stats == null || id == null) return;
+    if (fix == null && !_latestRejected) return;
 
-    if (!ref.read(readingGateProvider).accept(fix.accuracyMeters)) {
+    if (fix == null ||
+        !ref.read(readingGateProvider).accept(fix.accuracyMeters)) {
       state = state.copyWith(
         rejected: state.rejected + 1,
         consecutiveRejected: state.consecutiveRejected + 1,
@@ -349,8 +468,9 @@ class WalkController extends Notifier<WalkState> {
   Future<void> _cancelListeners() async {
     _timer?.cancel();
     _timer = null;
-    final subs = [_statsSub, _nowSub, _positionSub, _batterySub];
+    final subs = [_statsSub, _nowSub, _positionSub, _batterySub, _motionSub];
     _statsSub = _nowSub = _positionSub = _batterySub = null;
+    _motionSub = null;
     await Future.wait([
       for (final s in subs)
         if (s != null) s.cancel(),

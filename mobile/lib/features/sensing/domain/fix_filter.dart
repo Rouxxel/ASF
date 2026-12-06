@@ -15,6 +15,14 @@ const double kVehicleMaxSpeedMps = 70.0;
 /// fixes are pinned to the anchor while the device is still.
 const double kStationaryMinRadiusM = 15.0;
 
+/// Consecutive rejected fixes that agree with each other before the speed
+/// gate accepts the latest one as the new reference.
+const int kGateRecoveryFixes = 3;
+
+/// Gap since the last accepted fix after which the speed gate accepts the
+/// next fix as the new reference.
+const Duration kGateResetGap = Duration(seconds: 30);
+
 /// Outcome of [SpeedGate.check] for one fix.
 class SpeedGateResult {
   const SpeedGateResult({
@@ -27,8 +35,9 @@ class SpeedGateResult {
   final bool accepted;
 
   /// Straight-line distance from the previous accepted fix divided by the
-  /// elapsed time, in m/s. Null for the first fix after a reset or when no
-  /// time has passed.
+  /// elapsed time, in m/s. For a fix accepted by recovery it is measured
+  /// across the agreeing rejected fixes instead. Null for the first fix
+  /// after a reset or when no time has passed.
   final double? impliedSpeedMps;
 
   /// The fix's receiver-measured speed ([LocationFix.dopplerSpeedMps]),
@@ -43,14 +52,30 @@ class SpeedGateResult {
 /// the last accepted fix, after allowing for both accuracy radii:
 /// a fix is rejected when `distance - acc1 - acc2 > maxSpeedMps * dt`.
 ///
-/// A rejected fix never becomes the reference, so both a spike and the
-/// return to the true position are judged against the last good fix.
+/// A rejected fix never becomes the reference on its own, so both a spike
+/// and the return to the true position are judged against the last good
+/// fix. Two recovery rules keep a stale reference (after a vehicle ride or
+/// a bad first fix) from rejecting every later fix:
+///
+/// - after [recoveryFixes] consecutive rejected fixes that pass the same
+///   rule against each other (every pair), the latest is accepted;
+/// - a fix more than [resetGap] after the last accepted fix is accepted.
 class SpeedGate {
-  SpeedGate({this.maxSpeedMps = kWalkingMaxSpeedMps}) : assert(maxSpeedMps > 0);
+  SpeedGate({
+    this.maxSpeedMps = kWalkingMaxSpeedMps,
+    this.recoveryFixes = kGateRecoveryFixes,
+    this.resetGap = kGateResetGap,
+  }) : assert(maxSpeedMps > 0),
+       assert(recoveryFixes >= 2);
 
   final double maxSpeedMps;
+  final int recoveryFixes;
+  final Duration resetGap;
 
   LocationFix? _reference;
+
+  /// Consecutive rejected fixes, oldest first, at most [recoveryFixes].
+  final List<LocationFix> _rejected = [];
 
   /// The last accepted fix, or null after [reset].
   LocationFix? get reference => _reference;
@@ -60,26 +85,67 @@ class SpeedGate {
     final reference = _reference;
     final doppler = fix.dopplerSpeedMps;
     if (reference == null) {
-      _reference = fix;
+      _accept(fix);
       return SpeedGateResult(accepted: true, dopplerSpeedMps: doppler);
     }
-    final distance = _distanceM(reference, fix);
-    final dtS = math.max(
-      0.0,
-      fix.timestamp.difference(reference.timestamp).inMicroseconds / 1e6,
-    );
-    final slack = _radiusM(reference) + _radiusM(fix);
-    final accepted = distance - slack <= maxSpeedMps * dtS;
-    if (accepted) _reference = fix;
+    final dtS = _secondsBetween(reference, fix);
+    final implied = dtS > 0 ? _distanceM(reference, fix) / dtS : null;
+    if (_consistent(reference, fix) || dtS * 1e6 > resetGap.inMicroseconds) {
+      _accept(fix);
+      return SpeedGateResult(
+        accepted: true,
+        impliedSpeedMps: implied,
+        dopplerSpeedMps: doppler,
+      );
+    }
+
+    _rejected.add(fix);
+    if (_rejected.length > recoveryFixes) _rejected.removeAt(0);
+    if (_rejected.length == recoveryFixes && _rejectedAgree()) {
+      final first = _rejected.first;
+      final spanS = _secondsBetween(first, fix);
+      _accept(fix);
+      return SpeedGateResult(
+        accepted: true,
+        impliedSpeedMps: spanS > 0 ? _distanceM(first, fix) / spanS : null,
+        dopplerSpeedMps: doppler,
+      );
+    }
     return SpeedGateResult(
-      accepted: accepted,
-      impliedSpeedMps: dtS > 0 ? distance / dtS : null,
+      accepted: false,
+      impliedSpeedMps: implied,
       dopplerSpeedMps: doppler,
     );
   }
 
   /// Forgets the reference; the next fix is accepted unconditionally.
-  void reset() => _reference = null;
+  void reset() {
+    _reference = null;
+    _rejected.clear();
+  }
+
+  void _accept(LocationFix fix) {
+    _reference = fix;
+    _rejected.clear();
+  }
+
+  /// Whether going from [a] to [b] is possible within [maxSpeedMps].
+  bool _consistent(LocationFix a, LocationFix b) =>
+      _distanceM(a, b) - _radiusM(a) - _radiusM(b) <=
+      maxSpeedMps * _secondsBetween(a, b);
+
+  bool _rejectedAgree() {
+    for (var i = 0; i < _rejected.length; i++) {
+      for (var j = i + 1; j < _rejected.length; j++) {
+        if (!_consistent(_rejected[i], _rejected[j])) return false;
+      }
+    }
+    return true;
+  }
+
+  /// Seconds from [a] to [b], never negative.
+  static double _secondsBetween(LocationFix a, LocationFix b) =>
+      math.max(0.0, b.timestamp.difference(a.timestamp).inMicroseconds / 1e6);
 }
 
 /// Pins fixes to an anchor while the device is still, so GPS jitter on a
