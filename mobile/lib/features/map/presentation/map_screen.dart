@@ -305,8 +305,9 @@ class _MapScreenState extends ConsumerState<MapScreen> {
   }
 }
 
-/// Header status LED: `MIC LIVE` while a walk records, `PAUSED` while it is
-/// paused, otherwise `GPS LOCK` or a dim `NO GPS` from the map location.
+/// Header status LED: `MIC LIVE` while a walk records, `VEHICLE` while it is
+/// paused at vehicle speed, `PAUSED` while it is otherwise paused, else
+/// `GPS LOCK` or a dim `NO GPS` from the map location.
 class _MapStatusLed extends ConsumerWidget {
   const _MapStatusLed();
 
@@ -318,6 +319,10 @@ class _MapStatusLed extends ConsumerWidget {
     final location = ref.watch(mapLocationProvider);
     return switch (walkStatus) {
       WalkStatus.running => const AeroStatusLed(label: 'MIC LIVE'),
+      WalkStatus.pausedVehicle => const AeroStatusLed(
+        label: 'VEHICLE',
+        color: AsfColors.amberPeak,
+      ),
       WalkStatus.paused || WalkStatus.pausedLowBattery => const AeroStatusLed(
         label: 'PAUSED',
         color: AsfColors.amberPeak,
