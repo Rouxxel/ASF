@@ -15,6 +15,7 @@ import '../../../core/theme/widgets/aero_top_bar.dart';
 import '../../../core/theme/widgets/gel_button.dart';
 import '../../../core/theme/widgets/glass_panel.dart';
 import '../../map/domain/db_color_scale.dart';
+import '../../sensing/data/audio_providers.dart';
 import '../../sensing/domain/reading_gate.dart';
 import '../domain/spot_tag.dart';
 import 'pin_controller.dart';
@@ -22,14 +23,18 @@ import 'pin_controller.dart';
 /// Pins the current location with its sound level, a tag, notes and an
 /// optional photo.
 ///
-/// Obsidian Aero layout: hardware header, backdrop, an LCD dB readout, tag
-/// toggle pills and notes on glass, a chrome-framed photo thumbnail and a gel
-/// save button. Wide landscape boxes split into two scrolling columns.
+/// Obsidian Aero layout: hardware header, backdrop, LCD `NOW` and `LEQ` dB
+/// readouts (LEQ is the saved value), tag toggle pills and notes on glass, a
+/// chrome-framed photo thumbnail and a gel save button. Wide landscape boxes
+/// split into two scrolling columns.
 class QuickPinScreen extends ConsumerStatefulWidget {
   const QuickPinScreen({super.key});
 
-  /// Key of the LCD level readout.
+  /// Key of the LCD `LEQ` readout (the value that is saved).
   static const Key levelKey = ValueKey('quickPin.level');
+
+  /// Key of the LCD `NOW` readout (instant level, display only).
+  static const Key nowKey = ValueKey('quickPin.now');
 
   /// Key of the chrome frame around the photo thumbnail.
   static const Key photoFrameKey = ValueKey('quickPin.photoFrame');
@@ -202,11 +207,19 @@ class _QuickPinScreenState extends ConsumerState<QuickPinScreen> {
   }
 }
 
-/// LCD `LEQ dB` readout; the glow follows the level band.
-class _LevelReadout extends StatelessWidget {
+/// LCD `NOW` and `LEQ` readouts with a hint that LEQ is the saved value.
+///
+/// The glow of each follows its level band. The readouts share a row when
+/// there is room ([sideBySideWidth]) and stack otherwise. Only this widget
+/// watches the throttled instant level, so the rest of the screen does not
+/// rebuild with it.
+class _LevelReadout extends ConsumerWidget {
   const _LevelReadout({required this.state});
 
   final PinState state;
+
+  /// Narrowest box that shows `NOW` and `LEQ` side by side.
+  static const double sideBySideWidth = 240;
 
   static Color _glowFor(double db) => switch (DbColorScale.bandFor(db)) {
     DbBand.green => AsfColors.phosphorEmerald,
@@ -214,16 +227,57 @@ class _LevelReadout extends StatelessWidget {
     DbBand.red => AsfColors.crimsonPulse,
   };
 
-  @override
-  Widget build(BuildContext context) {
-    final stats = state.stats;
+  static Widget _lcd(Key key, String label, double? db) {
+    final valid = db != null && db.isFinite;
     return AeroLcdDisplay(
-      key: QuickPinScreen.levelKey,
-      label: 'LEQ',
-      value: stats == null ? '--' : stats.leq.round().toString(),
+      key: key,
+      label: label,
+      value: valid ? db.round().toString() : '--',
       unit: 'dB',
-      glowColor: stats == null ? AsfColors.textMuted : _glowFor(stats.leq),
+      glowColor: valid ? _glowFor(db) : AsfColors.textMuted,
       valueFontSize: 48,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final now = _lcd(
+      QuickPinScreen.nowKey,
+      'NOW',
+      ref.watch(liveNowDbProvider).value,
+    );
+    final leq = _lcd(QuickPinScreen.levelKey, 'LEQ', state.stats?.leq);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        LayoutBuilder(
+          builder: (context, constraints) {
+            if (constraints.maxWidth >= sideBySideWidth) {
+              return Row(
+                children: [
+                  Expanded(child: now),
+                  const SizedBox(width: 8),
+                  Expanded(child: leq),
+                ],
+              );
+            }
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [now, const SizedBox(height: 8), leq],
+            );
+          },
+        ),
+        const SizedBox(height: 6),
+        Text(
+          'Saved value: LEQ (4 s average)',
+          maxLines: 1,
+          softWrap: false,
+          overflow: TextOverflow.ellipsis,
+          style: Theme.of(context).textTheme.bodySmall
+              ?.copyWith(color: AsfColors.textMuted, shadows: AsfShadows.text),
+        ),
+      ],
     );
   }
 }
