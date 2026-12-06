@@ -42,7 +42,7 @@ packages:
     source: hosted
     version: "2.13.1"
   audio_streamer:
-    dependency: transitive
+    dependency: "direct main"
     description:
       name: audio_streamer
       sha256: "3cd4550110659e788ccc122f23770d43e3b81fda43c3e23d5999d04f08ef0768"
@@ -789,14 +789,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "0.19.6"
-  noise_meter:
-    dependency: "direct main"
-    description:
-      name: noise_meter
-      sha256: "4bff04b57a7f9719c6cfbe3ef53d43b18c9bbbbf22c1bd25da4804d359c40109"
-      url: "https://pub.dev"
-    source: hosted
-    version: "6.0.0"
   objective_c:
     dependency: transitive
     description:
