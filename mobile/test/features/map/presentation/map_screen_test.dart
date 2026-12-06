@@ -4,6 +4,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mobile/core/router/app_router.dart';
+import 'package:mobile/core/theme/motion.dart';
+import 'package:mobile/core/theme/widgets/aero_orb_button.dart';
+import 'package:mobile/core/theme/widgets/aero_top_bar.dart';
 import 'package:mobile/core/services/permission_service.dart';
 import 'package:mobile/features/map/data/readings_query.dart';
 import 'package:mobile/features/map/presentation/filter_sheet.dart';
@@ -12,6 +15,7 @@ import 'package:mobile/features/map/presentation/map_screen.dart';
 import 'package:mobile/features/sensing/data/location_providers.dart';
 import 'package:mobile/features/sensing/data/location_service.dart';
 import 'package:mobile/features/spots/data/spot_providers.dart';
+import 'package:mobile/features/walk/presentation/walk_controller.dart';
 
 class _FakeSource implements LocationSource {
   _FakeSource({this.enabled = true});
@@ -32,6 +36,14 @@ class _FakeSource implements LocationSource {
   Stream<LocationFix> positions() => const Stream.empty();
 }
 
+class _FakeWalkController extends WalkController {
+  _FakeWalkController(this.initial);
+  final WalkState initial;
+
+  @override
+  WalkState build() => initial;
+}
+
 class _FakePermissions implements PermissionService {
   _FakePermissions({this.granted = true});
   final bool granted;
@@ -50,6 +62,7 @@ Future<void> pumpMap(
   WidgetTester tester, {
   bool granted = true,
   bool serviceEnabled = true,
+  WalkState walk = const WalkState(),
 }) async {
   final router = GoRouter(
     routes: [
@@ -80,6 +93,8 @@ Future<void> pumpMap(
         permissionServiceProvider.overrideWithValue(
           _FakePermissions(granted: granted),
         ),
+        walkControllerProvider.overrideWith(() => _FakeWalkController(walk)),
+        aeroMotionEnabledProvider.overrideWithValue(false),
       ],
       child: MaterialApp.router(routerConfig: router),
     ),
@@ -175,5 +190,108 @@ void main() {
         tester.getSize(find.byKey(ValueKey('action-$label'))).width,
     };
     expect(widths, hasLength(1));
+  });
+
+  testWidgets('uses the hardware header instead of an AppBar', (tester) async {
+    await pumpMap(tester);
+    expect(find.byType(AppBar), findsNothing);
+    expect(find.byType(AeroTopBar), findsOneWidget);
+    expect(find.text('MAP RADAR'), findsOneWidget);
+    expect(find.byKey(AeroTopBar.badgeKey), findsOneWidget);
+  });
+
+  group('status LED', () {
+    testWidgets('shows GPS LOCK once a fix is available', (tester) async {
+      await pumpMap(tester);
+      expect(find.text('GPS LOCK'), findsOneWidget);
+    });
+
+    testWidgets('shows a dim NO GPS without a fix', (tester) async {
+      await pumpMap(tester, granted: false);
+      expect(find.text('NO GPS'), findsOneWidget);
+      final led = tester.widget<AeroStatusLed>(find.byType(AeroStatusLed));
+      expect(led.active, isFalse);
+    });
+
+    testWidgets('shows MIC LIVE while a walk runs', (tester) async {
+      await pumpMap(tester, walk: const WalkState(status: WalkStatus.running));
+      expect(find.text('MIC LIVE'), findsOneWidget);
+      expect(find.text('GPS LOCK'), findsNothing);
+    });
+
+    testWidgets('shows PAUSED while a walk is paused', (tester) async {
+      await pumpMap(tester, walk: const WalkState(status: WalkStatus.paused));
+      expect(find.text('PAUSED'), findsOneWidget);
+    });
+  });
+
+  const labels = ['Filters', 'Walk', 'Pin', 'Scan', 'Storage', 'Settings'];
+
+  Future<void> pumpAt(WidgetTester tester, Size size) async {
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    await pumpMap(tester);
+  }
+
+  void expectNoOverlap(WidgetTester tester) {
+    final dock = tester.getRect(find.byKey(MapScreen.dockKey));
+    for (final key in [MapScreen.attributionKey, MapScreen.centerKeyKey]) {
+      final rect = tester.getRect(find.byKey(key));
+      expect(rect.overlaps(dock), isFalse, reason: '$key overlaps the dock');
+    }
+    final screen = Offset.zero & tester.view.physicalSize;
+    for (final finder in [
+      find.byKey(MapScreen.dockKey),
+      find.byKey(MapScreen.attributionKey),
+      find.byKey(MapScreen.centerKeyKey),
+    ]) {
+      final rect = tester.getRect(finder);
+      expect(screen.contains(rect.topLeft), isTrue);
+      expect(screen.contains(rect.bottomRight - const Offset(1, 1)), isTrue);
+    }
+  }
+
+  testWidgets('portrait: dock is a row below the attribution', (tester) async {
+    await pumpAt(tester, const Size(320, 640));
+    expect(tester.takeException(), isNull);
+    final dock = tester.widget<AeroOrbDock>(find.byKey(MapScreen.dockKey));
+    expect(dock.direction, Axis.horizontal);
+    final tops = {
+      for (final label in labels)
+        tester.getTopLeft(find.byKey(ValueKey('action-$label'))).dy,
+    };
+    expect(tops, hasLength(1));
+    expect(
+      tester.getRect(find.byKey(MapScreen.attributionKey)).bottom,
+      lessThanOrEqualTo(tester.getRect(find.byKey(MapScreen.dockKey)).top),
+    );
+    expectNoOverlap(tester);
+  });
+
+  testWidgets('landscape: dock is a rail on the right', (tester) async {
+    await pumpAt(tester, const Size(640, 320));
+    expect(tester.takeException(), isNull);
+    final dock = tester.widget<AeroOrbDock>(find.byKey(MapScreen.dockKey));
+    expect(dock.direction, Axis.vertical);
+    final lefts = {
+      for (final label in labels)
+        tester.getTopLeft(find.byKey(ValueKey('action-$label'))).dx,
+    };
+    expect(lefts, hasLength(1));
+    final sizes = {
+      for (final label in labels)
+        tester.getSize(find.byKey(ValueKey('action-$label'))),
+    };
+    expect(sizes, hasLength(1));
+    final dockRect = tester.getRect(find.byKey(MapScreen.dockKey));
+    expect(dockRect.right, greaterThan(640 - 40));
+    expect(
+      tester.getRect(find.byKey(MapScreen.attributionKey)).right,
+      lessThanOrEqualTo(dockRect.left),
+    );
+    expectNoOverlap(tester);
   });
 }
