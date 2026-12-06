@@ -318,24 +318,58 @@ void main() {
     semantics.dispose();
   });
 
-  for (final size in const [Size(400, 800), Size(800, 400), Size(1000, 1400)]) {
-    testWidgets('keys share one row with equal widths at '
-        '${size.width.toInt()}x${size.height.toInt()}', (tester) async {
-      await pumpWalk(tester, size: size);
-      final rects = [
-        for (final key in const [
-          AeroCarRadioDeck.startKey,
-          AeroCarRadioDeck.pauseKey,
-          AeroCarRadioDeck.stopKey,
-        ])
-          tester.getRect(find.byKey(key)),
-      ];
-      for (final r in rects.skip(1)) {
-        expect(r.width, moreOrLessEquals(rects.first.width));
-        expect(r.top, moreOrLessEquals(rects.first.top));
-      }
-      expect(rects[0].right, lessThanOrEqualTo(rects[1].left));
-      expect(rects[1].right, lessThanOrEqualTo(rects[2].left));
+  for (final (size, textScale) in const [
+    (Size(400, 800), 1.0),
+    (Size(800, 400), 1.0),
+    (Size(1000, 1400), 1.0),
+    (Size(320, 640), 1.3),
+    (Size(640, 320), 1.3),
+  ]) {
+    testWidgets('deck rows keep their order and sizes at '
+        '${size.width.toInt()}x${size.height.toInt()} '
+        'with ${textScale}x text', (tester) async {
+      await pumpWalk(tester, size: size, textScale: textScale);
+      expect(tester.takeException(), isNull);
+      Rect lcd(String label) =>
+          tester.getRect(find.widgetWithText(AeroLcdDisplay, label));
+      final now = lcd('NOW');
+      final leq = lcd('LEQ');
+      final minMax = lcd('MIN / MAX');
+      final time = lcd('TIME');
+      final knob = tester.getRect(find.byKey(AeroCarRadioDeck.knobKey));
+      final start = tester.getRect(find.byKey(AeroCarRadioDeck.startKey));
+      final pause = tester.getRect(find.byKey(AeroCarRadioDeck.pauseKey));
+      final stop = tester.getRect(find.byKey(AeroCarRadioDeck.stopKey));
+
+      // Row 1: NOW and LEQ side by side with equal widths.
+      expect(now.top, moreOrLessEquals(leq.top));
+      expect(now.right, lessThanOrEqualTo(leq.left));
+      expect(now.width, moreOrLessEquals(leq.width));
+
+      // Row 2: knob left of MIN / MAX above TIME, below row 1.
+      final row1Bottom = now.bottom > leq.bottom ? now.bottom : leq.bottom;
+      expect(knob.top, greaterThanOrEqualTo(row1Bottom));
+      expect(minMax.top, greaterThanOrEqualTo(row1Bottom));
+      expect(knob.right, lessThanOrEqualTo(minMax.left));
+      expect(knob.right, lessThanOrEqualTo(time.left));
+      expect(minMax.bottom, lessThanOrEqualTo(time.top));
+      expect(time.left, moreOrLessEquals(minMax.left));
+      expect(time.width, moreOrLessEquals(minMax.width));
+
+      // Row 3: START alone across the key-row width, below row 2.
+      final row2Bottom = knob.bottom > time.bottom ? knob.bottom : time.bottom;
+      expect(start.top, greaterThanOrEqualTo(row2Bottom));
+      expect(start.left, moreOrLessEquals(pause.left));
+      expect(start.right, moreOrLessEquals(stop.right));
+      expect(start.left, moreOrLessEquals(now.left));
+      expect(start.right, moreOrLessEquals(leq.right));
+
+      // Row 4: PAUSE and STOP side by side with equal widths, below START.
+      expect(pause.top, greaterThanOrEqualTo(start.bottom));
+      expect(pause.top, moreOrLessEquals(stop.top));
+      expect(pause.right, lessThanOrEqualTo(stop.left));
+      expect(pause.width, moreOrLessEquals(stop.width));
+      expect(pause.width, lessThan(start.width / 2));
     });
   }
 
@@ -444,11 +478,8 @@ void main() {
     expect(now.glowColor, AsfColors.phosphorEmerald);
     final nowRect = tester.getRect(find.widgetWithText(AeroLcdDisplay, 'NOW'));
     final leqRect = tester.getRect(find.widgetWithText(AeroLcdDisplay, 'LEQ'));
-    expect(
-      nowRect.right <= leqRect.left || nowRect.bottom <= leqRect.top,
-      isTrue,
-      reason: 'NOW sits beside or above LEQ',
-    );
+    expect(nowRect.right, lessThanOrEqualTo(leqRect.left));
+    expect(nowRect.top, moreOrLessEquals(leqRect.top));
   });
 
   testWidgets('NOW and LEQ show -- while idle', (tester) async {
