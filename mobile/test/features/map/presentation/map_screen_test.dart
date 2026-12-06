@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -22,8 +23,10 @@ import 'package:mobile/features/map/presentation/map_screen.dart';
 import 'package:mobile/features/map/presentation/spot_markers_layer.dart';
 import 'package:mobile/features/sensing/data/location_providers.dart';
 import 'package:mobile/features/sensing/data/location_service.dart';
+import 'package:mobile/features/sensing/data/motion_service.dart';
 import 'package:mobile/features/settings/data/settings_repository.dart';
 import 'package:mobile/features/spots/data/spot_providers.dart';
+import 'package:mobile/features/walk/domain/path_distance.dart';
 import 'package:mobile/features/walk/presentation/walk_controller.dart';
 
 class FakeMapLocationSource implements LocationSource {
@@ -40,16 +43,36 @@ class FakeMapLocationSource implements LocationSource {
   int listens = 0;
   int cancels = 0;
 
+  /// Timestamp of the latest fix; each fix advances it.
+  DateTime clock = DateTime(2026);
+
+  /// Position returned by the next one-shot request.
+  LatLng oneShot = const LatLng(10, 20);
+
   bool get listening => _fixes.hasListener;
 
-  void emit(double latitude, double longitude) => _fixes.add(
-    LocationFix(
-      latitude: latitude,
-      longitude: longitude,
-      accuracyMeters: 5,
-      timestamp: DateTime(2026),
-    ),
-  );
+  /// Emits a fix [after] the previous one. The default 20 s gap restarts the
+  /// smoother, so the marker shows the fix unchanged.
+  void emit(
+    double latitude,
+    double longitude, {
+    Duration after = const Duration(seconds: 20),
+    double accuracy = 5,
+    double? speedMps,
+    double? speedAccuracyMps,
+  }) {
+    clock = clock.add(after);
+    _fixes.add(
+      LocationFix(
+        latitude: latitude,
+        longitude: longitude,
+        accuracyMeters: accuracy,
+        timestamp: clock,
+        speedMps: speedMps,
+        speedAccuracyMps: speedAccuracyMps,
+      ),
+    );
+  }
 
   void fail(Object error) => _fixes.addError(error);
 
@@ -57,12 +80,15 @@ class FakeMapLocationSource implements LocationSource {
   Future<bool> isServiceEnabled() async => enabled;
 
   @override
-  Future<LocationFix> currentPosition() async => LocationFix(
-    latitude: 10,
-    longitude: 20,
-    accuracyMeters: 5,
-    timestamp: DateTime(2026),
-  );
+  Future<LocationFix> currentPosition() async {
+    clock = clock.add(const Duration(seconds: 1));
+    return LocationFix(
+      latitude: oneShot.latitude,
+      longitude: oneShot.longitude,
+      accuracyMeters: 5,
+      timestamp: clock,
+    );
+  }
 
   @override
   Stream<LocationFix> positions() => _fixes.stream;
@@ -112,6 +138,7 @@ Future<void> pumpMap(
   MapLayerMode layerMode = MapLayerMode.both,
   FakeMapLocationSource? source,
   FakeWalkController? walkController,
+  MotionService? motion,
 }) async {
   final router = GoRouter(
     routes: [
@@ -146,6 +173,9 @@ Future<void> pumpMap(
           () => walkController ?? FakeWalkController(walk),
         ),
         aeroMotionEnabledProvider.overrideWithValue(false),
+        motionServiceProvider.overrideWithValue(
+          motion ?? FakeMotionService(false),
+        ),
         mapLayerModeProvider.overrideWith(() => _FakeMapLayerMode(layerMode)),
       ],
       child: MaterialApp.router(routerConfig: router),
@@ -456,9 +486,9 @@ void main() {
       final source = FakeMapLocationSource();
       await pumpMap(tester, source: source);
       expectNear(markerPoint(tester), const LatLng(10, 20));
-      await emit(tester, source, 11, 21);
-      await emit(tester, source, 12, 22);
-      expectNear(markerPoint(tester), const LatLng(12, 22));
+      await emit(tester, source, 10.001, 20.001);
+      await emit(tester, source, 10.002, 20.002);
+      expectNear(markerPoint(tester), const LatLng(10.002, 20.002));
     });
 
     testWidgets('after LOCATE new fixes move the camera; a drag stops that', (
@@ -471,9 +501,9 @@ void main() {
       await tester.pump();
       expect(following(tester), isTrue);
 
-      await emit(tester, source, 11, 21);
-      expectNear(cameraCenter(tester), const LatLng(11, 21));
-      expectNear(markerPoint(tester), const LatLng(11, 21));
+      await emit(tester, source, 10.001, 20.001);
+      expectNear(cameraCenter(tester), const LatLng(10.001, 20.001));
+      expectNear(markerPoint(tester), const LatLng(10.001, 20.001));
 
       await tester.dragFrom(const Offset(200, 300), const Offset(150, 40));
       await tester.pump(const Duration(seconds: 2));
@@ -481,8 +511,8 @@ void main() {
 
       // A nearby fix, so the marker stays inside the dragged view.
       final center = cameraCenter(tester);
-      await emit(tester, source, 11.0002, 21.0002);
-      expectNear(markerPoint(tester), const LatLng(11.0002, 21.0002));
+      await emit(tester, source, 10.0012, 20.0012);
+      expectNear(markerPoint(tester), const LatLng(10.0012, 20.0012));
       expectNear(cameraCenter(tester), center);
     });
 
@@ -497,9 +527,9 @@ void main() {
           .mapController!;
       controller.move(controller.camera.center, 12);
       await tester.pump();
-      await emit(tester, source, 11, 21);
+      await emit(tester, source, 10.001, 20.001);
       expect(controller.camera.zoom, 12);
-      expectNear(controller.camera.center, const LatLng(11, 21));
+      expectNear(controller.camera.center, const LatLng(10.001, 20.001));
     });
 
     testWidgets('the stream is cancelled when the screen is disposed', (
@@ -539,8 +569,8 @@ void main() {
       await tester.pump();
       expect(source.listening, isTrue);
       expect(source.listens, 2);
-      await emit(tester, source, 12, 22);
-      expectNear(markerPoint(tester), const LatLng(12, 22));
+      await emit(tester, source, 10.002, 20.002);
+      expectNear(markerPoint(tester), const LatLng(10.002, 20.002));
     });
 
     testWidgets('the stream stops while another screen covers the map', (
@@ -607,6 +637,183 @@ void main() {
       expect(source.listening, isFalse);
       expect(find.text('NO GPS'), findsOneWidget);
       expect(following(tester), isFalse);
+    });
+
+    group('filtered marker', () {
+      const origin = LatLng(10, 20);
+      const metersPerDegLat = earthRadiusM * math.pi / 180;
+      final metersPerDegLng =
+          metersPerDegLat * math.cos(origin.latitude * math.pi / 180);
+
+      LatLng at(double east, double north) => LatLng(
+        origin.latitude + north / metersPerDegLat,
+        origin.longitude + east / metersPerDegLng,
+      );
+
+      double metersBetween(LatLng a, LatLng b) => haversineDistanceM(
+        (lat: a.latitude, lng: a.longitude),
+        (lat: b.latitude, lng: b.longitude),
+      );
+
+      /// Emits [point] 1 s after the previous fix with a Doppler speed.
+      Future<void> emitAt(
+        WidgetTester tester,
+        FakeMapLocationSource source,
+        LatLng point, {
+        double accuracy = 5,
+        double? speedMps,
+      }) async {
+        source.emit(
+          point.latitude,
+          point.longitude,
+          after: const Duration(seconds: 1),
+          accuracy: accuracy,
+          speedMps: speedMps,
+          speedAccuracyMps: speedMps == null ? null : 0.5,
+        );
+        await tester.pump();
+        await tester.pump();
+      }
+
+      Iterable<CircleMarker> accuracyRings(WidgetTester tester) => tester
+          .widgetList<CircleLayer>(find.byType(CircleLayer))
+          .expand((layer) => layer.circles)
+          .where((circle) => circle.key == MapScreen.accuracyRingKey);
+
+      testWidgets('a one-fix 50 m spike does not move a still phone', (
+        tester,
+      ) async {
+        final source = FakeMapLocationSource();
+        await pumpMap(tester, source: source, motion: FakeMotionService(true));
+        final rng = math.Random(3);
+        for (var i = 0; i < 10; i++) {
+          final jitter = at(rng.nextDouble() * 4 - 2, rng.nextDouble() * 4 - 2);
+          await emitAt(tester, source, jitter, speedMps: 0);
+        }
+        final before = markerPoint(tester);
+        await emitAt(tester, source, at(0, 50), speedMps: 0);
+        expectNear(markerPoint(tester), before);
+        await emitAt(tester, source, at(1, -1), speedMps: 0);
+        expect(metersBetween(markerPoint(tester), before), lessThan(1));
+      });
+
+      testWidgets('a one-fix 50 m spike does not move a walking marker', (
+        tester,
+      ) async {
+        final source = FakeMapLocationSource();
+        await pumpMap(tester, source: source);
+        for (var i = 1; i <= 15; i++) {
+          await emitAt(tester, source, at(1.4 * i, 0), speedMps: 1.4);
+        }
+        final before = markerPoint(tester);
+        await emitAt(tester, source, at(1.4 * 16, 50), speedMps: 1.4);
+        expectNear(markerPoint(tester), before);
+        await emitAt(tester, source, at(1.4 * 17, 0), speedMps: 1.4);
+        expect(
+          metersBetween(markerPoint(tester), at(1.4 * 17, 0)),
+          lessThan(5),
+        );
+      });
+
+      testWidgets('noisy fixes along a straight walk give a smooth path', (
+        tester,
+      ) async {
+        final source = FakeMapLocationSource();
+        await pumpMap(tester, source: source);
+        // 1.4 m/s heading east-north-east from the located position; each
+        // fix is displaced up to 10 m in a random direction and reports
+        // 10 m accuracy.
+        final rng = math.Random(42);
+        const ve = 1.4, vn = 0.7;
+        final speed = math.sqrt(ve * ve + vn * vn);
+        // The first fixes start the smoother.
+        const warmUp = 10;
+        var worstFromLine = 0.0;
+        var worstRawFromLine = 0.0;
+        for (var i = 1; i <= 120; i++) {
+          final angle = rng.nextDouble() * 2 * math.pi;
+          final radius = 10 * rng.nextDouble();
+          await emitAt(
+            tester,
+            source,
+            at(
+              ve * i + radius * math.cos(angle),
+              vn * i + radius * math.sin(angle),
+            ),
+            accuracy: 10,
+            speedMps: speed,
+          );
+          worstRawFromLine = math.max(
+            worstRawFromLine,
+            (radius * math.sin(angle - math.atan2(vn, ve))).abs(),
+          );
+          if (i <= warmUp) continue;
+          final marker = markerPoint(tester);
+          final east = (marker.longitude - origin.longitude) * metersPerDegLng;
+          final north = (marker.latitude - origin.latitude) * metersPerDegLat;
+          final fromLine = (east * vn - north * ve).abs() / speed;
+          worstFromLine = math.max(worstFromLine, fromLine);
+        }
+        expect(worstRawFromLine, greaterThan(8));
+        expect(worstFromLine, lessThan(5));
+      });
+
+      for (final doppler in [true, false]) {
+        testWidgets('the marker follows a train at 30 m/s '
+            '(${doppler ? 'with' : 'without'} Doppler speed)', (tester) async {
+          final source = FakeMapLocationSource();
+          await pumpMap(tester, source: source);
+          for (var i = 1; i <= 20; i++) {
+            await emitAt(
+              tester,
+              source,
+              at(30.0 * i, 0),
+              speedMps: doppler ? 30 : null,
+            );
+          }
+          expect(metersBetween(markerPoint(tester), at(600, 0)), lessThan(30));
+        });
+      }
+
+      testWidgets('shows a faint accuracy ring only above 20 m', (
+        tester,
+      ) async {
+        final source = FakeMapLocationSource();
+        await pumpMap(tester, source: source);
+        expect(accuracyRings(tester), isEmpty);
+        await emitAt(tester, source, at(1, 0), accuracy: 20);
+        expect(accuracyRings(tester), isEmpty);
+        await emitAt(tester, source, at(2, 0), accuracy: 35);
+        final ring = accuracyRings(tester).single;
+        expect(ring.radius, 35);
+        expect(ring.useRadiusInMeter, isTrue);
+        expect(ring.point, markerPoint(tester));
+        expect(ring.color.a, lessThan(0.5));
+        await emitAt(tester, source, at(3, 0), accuracy: 8);
+        expect(accuracyRings(tester), isEmpty);
+      });
+
+      testWidgets('LOCATE centres on the raw fix and reseeds the filters', (
+        tester,
+      ) async {
+        final source = FakeMapLocationSource();
+        await pumpMap(tester, source: source);
+        for (var i = 1; i <= 5; i++) {
+          await emitAt(tester, source, at(1.4 * i, 0), speedMps: 1.4);
+        }
+        // 1 km away: the speed gate would reject it from the old fixes.
+        source.oneShot = at(1000, 0);
+        await tester.tap(find.byKey(MapScreen.centerKeyKey));
+        await tester.pump();
+        await tester.pump();
+        expectNear(markerPoint(tester), at(1000, 0));
+        expectNear(cameraCenter(tester), at(1000, 0));
+        await emitAt(tester, source, at(1003, 0), speedMps: 1.4);
+        final marker = markerPoint(tester);
+        expect(metersBetween(marker, at(1003, 0)), lessThan(3));
+        expect(metersBetween(marker, at(1000, 0)), lessThan(3));
+        expectNear(cameraCenter(tester), marker);
+      });
     });
   });
 }
