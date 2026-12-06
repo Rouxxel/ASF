@@ -469,7 +469,7 @@ void main() {
       await tester.pump();
 
       expect(find.text('START'), findsOneWidget);
-      expect(find.text('STOP'), findsNothing);
+      expect(read().status, WalkStatus.idle);
       expect(hanging.cancelRequested, isTrue);
       expect(walks.closes, 1);
     });

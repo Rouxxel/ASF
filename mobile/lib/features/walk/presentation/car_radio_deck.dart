@@ -27,12 +27,17 @@ String deckCalibrationLabel(double offsetDb) =>
 /// left, the VFD readout well in the center and the transport keys on the
 /// right.
 ///
-/// Pure composition: the caller passes the values and callbacks. Below
-/// [wideBreakpoint] the transport keys move to a row under the knob and
-/// readout so the deck fits a 320 dp wide screen.
+/// Pure composition: the caller passes the values and callbacks. The three
+/// transport keys always share one row with equal widths: under the knob
+/// and readout below [wideBreakpoint], under the readout from it.
 ///
-/// Keys: `START` while no walk is [active]; `PAUSE` (or `RESUME` when
-/// [paused]) and `STOP` while it is.
+/// Keys latch like interlocked tape-deck keys:
+///
+/// | State   | START          | PAUSE         | STOP     |
+/// |---------|----------------|---------------|----------|
+/// | idle    | enabled, unlit | disabled      | disabled |
+/// | running | lit, inert     | enabled       | enabled  |
+/// | paused  | lit, inert     | enabled, lit  | enabled  |
 class AeroCarRadioDeck extends StatelessWidget {
   const AeroCarRadioDeck({
     super.key,
@@ -71,18 +76,25 @@ class AeroCarRadioDeck extends StatelessWidget {
   /// A walk session is open (running or paused).
   final bool active;
 
-  /// The user has paused the walk.
+  /// The open walk is paused (by the user or for low battery); lights
+  /// `PAUSE`. Ignored unless [active].
   final bool paused;
 
+  /// Called by `START` while idle.
   final VoidCallback onStart;
+
+  /// Called by `PAUSE` while [active]; the caller decides between pause
+  /// and resume.
   final VoidCallback onPauseResume;
+
+  /// Called by `STOP` while [active].
   final VoidCallback onStop;
 
   /// Called with true while a pointer is down on the knob and false when it
   /// lifts, so a parent scroll view can stop scrolling during a knob drag.
   final ValueChanged<bool>? onKnobHeld;
 
-  /// Inner width from which knob, readout and keys share one row.
+  /// Inner width from which the readout and keys sit beside the knob.
   static const double wideBreakpoint = 520;
 
   /// Key of the calibration knob.
@@ -91,7 +103,7 @@ class AeroCarRadioDeck extends StatelessWidget {
   /// Key of the `START` transport key.
   static const Key startKey = ValueKey('walkDeck.start');
 
-  /// Key of the `PAUSE` / `RESUME` transport key.
+  /// Key of the `PAUSE` transport key.
   static const Key pauseKey = ValueKey('walkDeck.pause');
 
   /// Key of the `STOP` transport key.
@@ -109,19 +121,21 @@ class AeroCarRadioDeck extends StatelessWidget {
             nowDb: nowDb,
             elapsed: elapsed,
           );
+          final keys = Row(
+            children: _spaced([
+              for (final key in _keys()) Expanded(child: key),
+            ], const SizedBox(width: 10)),
+          );
           if (wide) {
             return Row(
               children: [
                 knob,
                 const SizedBox(width: 16),
-                Expanded(child: readout),
-                const SizedBox(width: 16),
-                SizedBox(
-                  width: 104,
+                Expanded(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: _spaced(_keys(), const SizedBox(height: 8)),
+                    children: [readout, const SizedBox(height: 12), keys],
                   ),
                 ),
               ],
@@ -139,11 +153,7 @@ class AeroCarRadioDeck extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 12),
-              Row(
-                children: _spaced([
-                  for (final key in _keys()) Expanded(child: key),
-                ], const SizedBox(width: 10)),
-              ),
+              keys,
             ],
           );
         },
@@ -177,32 +187,53 @@ class AeroCarRadioDeck extends StatelessWidget {
     for (var i = 0; i < children.length; i++) ...[if (i > 0) gap, children[i]],
   ];
 
-  /// Transport keys for the current state.
+  static void _latched() {}
+
+  /// `START`, `PAUSE` and `STOP` lit and enabled per the state table.
   List<Widget> _keys() {
-    if (!active) {
-      return [
+    final pauseLit = active && paused;
+    return [
+      if (active)
+        // A key with a null callback never lights, so the latched START
+        // keeps a no-op callback for its LED and ignores pointers instead.
+        // Its semantics report it as disabled and selected.
+        Semantics(
+          button: true,
+          enabled: false,
+          selected: true,
+          label: 'START',
+          child: ExcludeSemantics(
+            child: IgnorePointer(
+              child: AeroHardwareKey(
+                key: startKey,
+                icon: Icons.play_arrow,
+                label: 'START',
+                active: true,
+                onPressed: _latched,
+              ),
+            ),
+          ),
+        )
+      else
         AeroHardwareKey(
           key: startKey,
           icon: Icons.play_arrow,
           label: 'START',
           onPressed: onStart,
         ),
-      ];
-    }
-    return [
       AeroHardwareKey(
         key: pauseKey,
-        icon: paused ? Icons.play_arrow : Icons.pause,
-        label: paused ? 'RESUME' : 'PAUSE',
-        active: paused,
-        ledColor: paused ? AsfColors.amberPeak : AsfColors.crimsonPulse,
-        onPressed: onPauseResume,
+        icon: Icons.pause,
+        label: 'PAUSE',
+        active: pauseLit,
+        ledColor: pauseLit ? AsfColors.amberPeak : AsfColors.crimsonPulse,
+        onPressed: active ? onPauseResume : null,
       ),
       AeroHardwareKey(
         key: stopKey,
         icon: Icons.stop,
         label: 'STOP',
-        onPressed: onStop,
+        onPressed: active ? onStop : null,
       ),
     ];
   }

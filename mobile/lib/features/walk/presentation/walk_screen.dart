@@ -18,7 +18,7 @@ import 'status_banner.dart';
 import 'walk_controller.dart';
 
 /// Records a walk on a car-radio deck (AESTHETIC.md 7.D): calibration knob,
-/// VFD readout with the session timer, START / PAUSE-RESUME / STOP keys, the
+/// VFD readout with the session timer, latching START / PAUSE / STOP keys, the
 /// LED visualizer with its SPECTRUM / HISTORY toggle, and SAVED / REJECTED
 /// counters. In landscape the deck is on the left and the visualizer on the
 /// right.
@@ -186,7 +186,7 @@ class _Deck extends ConsumerWidget {
               : Duration.zero,
         ),
         active: walk.isActive,
-        paused: walk.isPaused,
+        paused: walk.isPaused || walk.status == WalkStatus.pausedLowBattery,
         onStart: controller.start,
         onPauseResume: walk.isPaused ? controller.resume : controller.pause,
         onStop: controller.stop,
