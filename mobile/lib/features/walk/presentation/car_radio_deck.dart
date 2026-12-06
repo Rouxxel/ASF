@@ -22,13 +22,18 @@ String deckCalibrationLabel(double offsetDb) =>
     '${offsetDb > 0 ? '+' : ''}${offsetDb.toStringAsFixed(1)} dB';
 
 /// Car-radio head unit for the Walk screen (AESTHETIC.md section 7.D items
-/// 1 to 4): a brushed gunmetal faceplate with the calibration knob on the
-/// left, the VFD readout well in the center and the transport keys on the
-/// right.
+/// 1 to 4): a brushed gunmetal faceplate holding, top to bottom,
 ///
-/// Pure composition: the caller passes the values and callbacks. The three
-/// transport keys always share one row with equal widths: under the knob
-/// and readout below [wideBreakpoint], under the readout from it.
+/// 1. the `NOW` and `LEQ` VFDs side by side with equal widths
+///    ([DeckVfdReadout]);
+/// 2. the calibration knob on the left and the `MIN / MAX` VFD above the
+///    `TIME` VFD on the right ([DeckSessionReadout]);
+/// 3. the `START` key across the full width;
+/// 4. the `PAUSE` and `STOP` keys side by side with equal widths.
+///
+/// The order is the same at every width and orientation; contents scale
+/// down instead of wrapping. Pure composition: the caller passes the values
+/// and callbacks.
 ///
 /// Keys latch like interlocked tape-deck keys:
 ///
@@ -93,8 +98,15 @@ class AeroCarRadioDeck extends StatelessWidget {
   /// lifts, so a parent scroll view can stop scrolling during a knob drag.
   final ValueChanged<bool>? onKnobHeld;
 
-  /// Inner width from which the readout and keys sit beside the knob.
-  static const double wideBreakpoint = 520;
+  /// Smallest and largest knob diameter; the knob takes
+  /// [knobWidthFraction] of the inner deck width between these bounds.
+  static const double minKnobSize = 80;
+  static const double maxKnobSize = 120;
+  static const double knobWidthFraction = 0.32;
+
+  /// Space between rows and between the cells of a row.
+  static const double _rowGap = 12;
+  static const double _cellGap = 10;
 
   /// Key of the calibration knob.
   static const Key knobKey = ValueKey('walkDeck.knob');
@@ -113,46 +125,34 @@ class AeroCarRadioDeck extends StatelessWidget {
     return AeroFaceplate(
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final wide = constraints.maxWidth >= wideBreakpoint;
-          final knob = _knob(wide ? 120 : 100);
-          final readout = DeckVfdReadout(
-            stats: stats,
-            nowDb: nowDb,
-            elapsed: elapsed,
-          );
-          final keys = Row(
-            children: _spaced([
-              for (final key in _keys()) Expanded(child: key),
-            ], const SizedBox(width: 10)),
-          );
-          if (wide) {
-            return Row(
-              children: [
-                knob,
-                const SizedBox(width: 16),
-                Expanded(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [readout, const SizedBox(height: 12), keys],
-                  ),
-                ),
-              ],
-            );
-          }
+          final knobSize = (constraints.maxWidth * knobWidthFraction)
+              .clamp(minKnobSize, maxKnobSize)
+              .toDouble();
           return Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              DeckVfdReadout(stats: stats, nowDb: nowDb),
+              const SizedBox(height: _rowGap),
               Row(
                 children: [
-                  knob,
-                  const SizedBox(width: 10),
-                  Expanded(child: readout),
+                  _knob(knobSize),
+                  const SizedBox(width: _cellGap),
+                  Expanded(
+                    child: DeckSessionReadout(stats: stats, elapsed: elapsed),
+                  ),
                 ],
               ),
-              const SizedBox(height: 12),
-              keys,
+              const SizedBox(height: _rowGap),
+              _startKey(),
+              const SizedBox(height: _cellGap),
+              Row(
+                children: [
+                  Expanded(child: _pauseKey()),
+                  const SizedBox(width: _cellGap),
+                  Expanded(child: _stopKey()),
+                ],
+              ),
             ],
           );
         },
@@ -181,93 +181,83 @@ class AeroCarRadioDeck extends StatelessWidget {
     );
   }
 
-  /// [children] with [gap] between each pair.
-  static List<Widget> _spaced(List<Widget> children, Widget gap) => [
-    for (var i = 0; i < children.length; i++) ...[if (i > 0) gap, children[i]],
-  ];
-
   static void _latched() {}
 
-  /// `START`, `PAUSE` and `STOP` lit and enabled per the state table.
-  List<Widget> _keys() {
-    final pauseLit = active && paused;
-    return [
-      if (active)
-        // A key with a null callback never lights, so the latched START
-        // keeps a no-op callback for its LED and ignores pointers instead.
-        // Its semantics report it as disabled and selected.
-        Semantics(
-          button: true,
-          enabled: false,
-          selected: true,
-          label: 'START',
-          child: ExcludeSemantics(
-            child: IgnorePointer(
-              child: AeroHardwareKey(
-                key: startKey,
-                icon: Icons.play_arrow,
-                label: 'START',
-                active: true,
-                onPressed: _latched,
-              ),
-            ),
+  /// `START`: enabled and unlit while idle, lit and inert while [active].
+  Widget _startKey() {
+    if (!active) {
+      return AeroHardwareKey(
+        key: startKey,
+        icon: Icons.play_arrow,
+        label: 'START',
+        onPressed: onStart,
+      );
+    }
+    // A key with a null callback never lights, so the latched START keeps a
+    // no-op callback for its LED and ignores pointers instead. Its semantics
+    // report it as disabled and selected.
+    return Semantics(
+      button: true,
+      enabled: false,
+      selected: true,
+      label: 'START',
+      child: ExcludeSemantics(
+        child: IgnorePointer(
+          child: AeroHardwareKey(
+            key: startKey,
+            icon: Icons.play_arrow,
+            label: 'START',
+            active: true,
+            onPressed: _latched,
           ),
-        )
-      else
-        AeroHardwareKey(
-          key: startKey,
-          icon: Icons.play_arrow,
-          label: 'START',
-          onPressed: onStart,
         ),
-      AeroHardwareKey(
-        key: pauseKey,
-        icon: Icons.pause,
-        label: 'PAUSE',
-        active: pauseLit,
-        ledColor: pauseLit ? AsfColors.amberPeak : AsfColors.crimsonPulse,
-        onPressed: active ? onPauseResume : null,
       ),
-      AeroHardwareKey(
-        key: stopKey,
-        icon: Icons.stop,
-        label: 'STOP',
-        onPressed: active ? onStop : null,
-      ),
-    ];
+    );
   }
+
+  /// `PAUSE`: enabled while [active], lit while [paused].
+  Widget _pauseKey() {
+    final lit = active && paused;
+    return AeroHardwareKey(
+      key: pauseKey,
+      icon: Icons.pause,
+      label: 'PAUSE',
+      active: lit,
+      ledColor: lit ? AsfColors.amberPeak : AsfColors.crimsonPulse,
+      onPressed: active ? onPauseResume : null,
+    );
+  }
+
+  /// `STOP`: enabled while [active].
+  Widget _stopKey() => AeroHardwareKey(
+    key: stopKey,
+    icon: Icons.stop,
+    label: 'STOP',
+    onPressed: active ? onStop : null,
+  );
 }
 
-/// VFD readout well of the deck: large `NOW` and `LEQ` numerals colored by
-/// level, `MIN / MAX` and the session timer. `NOW` and `LEQ` share a row
-/// when the well is at least [sideBySideWidth] wide and stack otherwise.
+/// Formats a level in dB as a whole number.
+String _formatDb(double db) => db.round().toString();
+
+/// Top VFD row of the deck: large `NOW` and `LEQ` numerals colored by level,
+/// side by side with equal widths at every width (the numerals scale down).
 class DeckVfdReadout extends StatelessWidget {
-  const DeckVfdReadout({
-    super.key,
-    required this.stats,
-    required this.elapsed,
-    this.nowDb,
-  });
+  const DeckVfdReadout({super.key, required this.stats, this.nowDb});
 
   /// Shown in place of a value before the first sample arrives.
   static const String placeholder = '--';
 
-  /// Narrowest well that shows `NOW` and `LEQ` side by side.
-  static const double sideBySideWidth = 240;
-
   final DbStats? stats;
-  final String elapsed;
 
   /// Instant level in dB; null or non-finite shows [placeholder].
   final double? nowDb;
-
-  static String _format(double db) => db.round().toString();
 
   static Widget _level(String label, double? db) {
     final valid = db != null && db.isFinite;
     return AeroLcdDisplay(
       label: label,
-      value: valid ? _format(db) : placeholder,
+      value: valid ? _formatDb(db) : placeholder,
       unit: 'dB',
       glowColor: valid ? vfdLevelColor(db) : AsfColors.textMuted,
       valueFontSize: 40,
@@ -276,36 +266,42 @@ class DeckVfdReadout extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Expanded(child: _level('NOW', nowDb)),
+        const SizedBox(width: 6),
+        Expanded(child: _level('LEQ', stats?.leq)),
+      ],
+    );
+  }
+}
+
+/// Session VFDs beside the deck knob: `MIN / MAX` above the session timer.
+class DeckSessionReadout extends StatelessWidget {
+  const DeckSessionReadout({
+    super.key,
+    required this.stats,
+    required this.elapsed,
+  });
+
+  final DbStats? stats;
+
+  /// Session timer text, e.g. `00:12:31`.
+  final String elapsed;
+
+  @override
+  Widget build(BuildContext context) {
     final s = stats;
-    final now = _level('NOW', nowDb);
-    final leq = _level('LEQ', s?.leq);
+    const placeholder = DeckVfdReadout.placeholder;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        LayoutBuilder(
-          builder: (context, constraints) {
-            if (constraints.maxWidth >= sideBySideWidth) {
-              return Row(
-                children: [
-                  Expanded(child: now),
-                  const SizedBox(width: 6),
-                  Expanded(child: leq),
-                ],
-              );
-            }
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [now, const SizedBox(height: 6), leq],
-            );
-          },
-        ),
-        const SizedBox(height: 6),
         AeroLcdDisplay(
           label: 'MIN / MAX',
           value: s == null
               ? '$placeholder / $placeholder'
-              : '${_format(s.min)} / ${_format(s.max)}',
+              : '${_formatDb(s.min)} / ${_formatDb(s.max)}',
           unit: 'dB',
           glowColor: AsfColors.phosphorEmerald,
           valueFontSize: 16,
