@@ -6,17 +6,30 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/router/app_router.dart';
 import '../../../core/theme/tokens.dart';
-import '../../../core/theme/widgets/gel_button.dart';
+import '../../../core/theme/widgets/aero_hardware_key.dart';
+import '../../../core/theme/widgets/aero_orb_button.dart';
+import '../../../core/theme/widgets/aero_top_bar.dart';
 import '../../../core/theme/widgets/glass_panel.dart';
 import '../../sensing/data/location_service.dart';
+import '../../walk/presentation/walk_controller.dart';
 import 'filter_sheet.dart';
 import 'heatmap_layer.dart';
 import 'map_providers.dart';
 import 'spot_markers_layer.dart';
 
-/// Base map with the user's location and the main action bar.
+/// Base map with the user's location, a floating hardware header and the
+/// glass orb dock (a row in portrait, a rail on the right in landscape).
 class MapScreen extends ConsumerStatefulWidget {
   const MapScreen({super.key});
+
+  /// Key of the center-on-me chrome key.
+  static const Key centerKeyKey = ValueKey('map.centerOnMe');
+
+  /// Key of the OpenStreetMap attribution pill.
+  static const Key attributionKey = ValueKey('map.attribution');
+
+  /// Key of the orb dock.
+  static const Key dockKey = ValueKey('map.dock');
 
   @override
   ConsumerState<MapScreen> createState() => _MapScreenState();
@@ -26,6 +39,8 @@ class _MapScreenState extends ConsumerState<MapScreen> {
   static const _fallbackCenter = LatLng(48.8566, 2.3522);
   static const _fallbackZoom = 3.0;
   static const _locatedZoom = 16.0;
+  static const _overlayPadding = EdgeInsets.all(12);
+  static const _gap = 8.0;
 
   final MapController _controller = MapController();
 
@@ -63,48 +78,36 @@ class _MapScreenState extends ConsumerState<MapScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final size = MediaQuery.sizeOf(context);
+    final landscape = size.width > size.height;
     return Scaffold(
-      appBar: AppBar(title: const Text('Map')),
+      extendBodyBehindAppBar: true,
+      appBar: const AeroTopBar(
+        title: 'Map Radar',
+        blurred: true,
+        status: _MapStatusLed(),
+      ),
       body: Stack(
         children: [
-          FlutterMap(
-            mapController: _controller,
-            options: const MapOptions(
-              initialCenter: _fallbackCenter,
-              initialZoom: _fallbackZoom,
+          Positioned.fill(
+            child: FlutterMap(
+              mapController: _controller,
+              options: const MapOptions(
+                initialCenter: _fallbackCenter,
+                initialZoom: _fallbackZoom,
+              ),
+              children: _buildLayers(),
             ),
-            children: _buildLayers(),
           ),
-          Align(
-            alignment: Alignment.bottomCenter,
+          // The overlay only hit-tests its controls, so map gestures pass
+          // through the empty space.
+          Positioned.fill(
             child: SafeArea(
-              top: false,
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: GelButton(
-                        onPressed: _locate,
-                        padding: const EdgeInsets.all(12),
-                        child: const Icon(
-                          Icons.my_location,
-                          semanticLabel: 'Center on me',
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    const Align(
-                      alignment: Alignment.centerRight,
-                      child: _Attribution(),
-                    ),
-                    const SizedBox(height: 8),
-                    const _ActionBar(),
-                  ],
-                ),
+                padding: _overlayPadding,
+                child: landscape
+                    ? _buildLandscapeControls()
+                    : _buildPortraitControls(),
               ),
             ),
           ),
@@ -112,6 +115,39 @@ class _MapScreenState extends ConsumerState<MapScreen> {
       ),
     );
   }
+
+  /// Center key and attribution above a horizontal dock.
+  Widget _buildPortraitControls() => Column(
+    mainAxisAlignment: MainAxisAlignment.end,
+    crossAxisAlignment: CrossAxisAlignment.end,
+    children: [
+      _CenterKey(onPressed: _locate),
+      const SizedBox(height: _gap),
+      const _Attribution(),
+      const SizedBox(height: _gap),
+      const Center(child: _Dock(direction: Axis.horizontal)),
+    ],
+  );
+
+  /// Center key and attribution in the bottom right corner of the map area,
+  /// left of a vertical rail.
+  Widget _buildLandscapeControls() => Row(
+    children: [
+      Expanded(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.end,
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            _CenterKey(onPressed: _locate),
+            const SizedBox(height: _gap),
+            const _Attribution(),
+          ],
+        ),
+      ),
+      const SizedBox(width: _gap),
+      const _Dock(direction: Axis.vertical),
+    ],
+  );
 
   /// Map layers, bottom to top. Add or swap one entry per feature.
   List<Widget> _buildLayers() => [
@@ -152,99 +188,113 @@ class _MapScreenState extends ConsumerState<MapScreen> {
   }
 }
 
+/// Header status LED: `MIC LIVE` while a walk records, `PAUSED` while it is
+/// paused, otherwise `GPS LOCK` or a dim `NO GPS` from the map location.
+class _MapStatusLed extends ConsumerWidget {
+  const _MapStatusLed();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final walkStatus = ref.watch(
+      walkControllerProvider.select((state) => state.status),
+    );
+    final location = ref.watch(mapLocationProvider);
+    return switch (walkStatus) {
+      WalkStatus.running => const AeroStatusLed(label: 'MIC LIVE'),
+      WalkStatus.paused || WalkStatus.pausedLowBattery => const AeroStatusLed(
+        label: 'PAUSED',
+        color: AsfColors.amberPeak,
+      ),
+      _ when location.position != null && location.failure == null =>
+        const AeroStatusLed(label: 'GPS LOCK'),
+      _ => const AeroStatusLed(
+        label: 'NO GPS',
+        color: AsfColors.crimsonPulse,
+        active: false,
+      ),
+    };
+  }
+}
+
+/// Small chrome key that centers the map on the user.
+class _CenterKey extends StatelessWidget {
+  const _CenterKey({required this.onPressed});
+
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: 'Center on me',
+      child: AeroHardwareKey(
+        key: MapScreen.centerKeyKey,
+        icon: Icons.my_location,
+        label: 'LOCATE',
+        onPressed: onPressed,
+      ),
+    );
+  }
+}
+
+/// OpenStreetMap attribution in a smoked-glass pill.
 class _Attribution extends StatelessWidget {
   const _Attribution();
 
   @override
   Widget build(BuildContext context) {
-    return const DecoratedBox(
-      decoration: BoxDecoration(
-        color: AsfColors.main,
-        borderRadius: BorderRadius.all(Radius.circular(4)),
-      ),
-      child: Padding(
-        padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-        child: Text(
-          '\u00A9 OpenStreetMap contributors',
-          style: TextStyle(color: AsfColors.text, fontSize: 11),
+    return const GlassPanel(
+      key: MapScreen.attributionKey,
+      padding: EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+      borderRadius: BorderRadius.all(Radius.circular(999)),
+      child: Text(
+        '\u00A9 OpenStreetMap contributors',
+        maxLines: 1,
+        softWrap: false,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          color: AsfColors.textPrimary,
+          fontSize: 11,
+          shadows: AsfShadows.text,
         ),
       ),
     );
   }
 }
 
-class _ActionBar extends StatelessWidget {
-  const _ActionBar();
+/// The six map actions as equal-size glass orbs.
+class _Dock extends StatelessWidget {
+  const _Dock({required this.direction});
 
-  static const _actions = <(String, String, IconData)>[
-    ('Walk', AppRoutes.walk, Icons.directions_walk),
-    ('Pin', AppRoutes.quickPin, Icons.push_pin),
-    ('Scan', AppRoutes.scan, Icons.view_in_ar),
-    ('Storage', AppRoutes.storage, Icons.storage),
-    ('Settings', AppRoutes.settings, Icons.settings),
+  final Axis direction;
+
+  static const _routes = <(String, AeroOrbAction, String)>[
+    ('Walk', AeroOrbAction.walk, AppRoutes.walk),
+    ('Pin', AeroOrbAction.pin, AppRoutes.quickPin),
+    ('Scan', AeroOrbAction.scan, AppRoutes.scan),
+    ('Storage', AeroOrbAction.storage, AppRoutes.storage),
+    ('Settings', AeroOrbAction.settings, AppRoutes.settings),
   ];
 
   @override
   Widget build(BuildContext context) {
-    return GlassPanel(
-      padding: const EdgeInsets.all(8),
-      child: Row(
-        children: [
-          _ActionButton(
-            label: 'Filters',
-            icon: Icons.tune,
-            onPressed: () => showFilterSheet(context),
-          ),
-          for (final (label, route, icon) in _actions) ...[
-            const SizedBox(width: 6),
-            _ActionButton(
-              label: label,
-              icon: icon,
-              onPressed: () => context.push(route),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-/// One equal-width pill; the label stays on a single line and scales down
-/// instead of wrapping.
-class _ActionButton extends StatelessWidget {
-  const _ActionButton({
-    required this.label,
-    required this.icon,
-    required this.onPressed,
-  });
-
-  final String label;
-  final IconData icon;
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    return Expanded(
-      child: GelButton(
-        key: ValueKey('action-$label'),
-        onPressed: onPressed,
-        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
-        child: FittedBox(
-          fit: BoxFit.scaleDown,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon, size: 20),
-              Text(
-                label,
-                maxLines: 1,
-                softWrap: false,
-                style: const TextStyle(fontSize: 11),
-              ),
-            ],
-          ),
+    return AeroOrbDock(
+      key: MapScreen.dockKey,
+      direction: direction,
+      children: [
+        AeroOrbButton(
+          key: const ValueKey('action-Filters'),
+          action: AeroOrbAction.filters,
+          label: 'Filters',
+          onPressed: () => showFilterSheet(context),
         ),
-      ),
+        for (final (label, action, route) in _routes)
+          AeroOrbButton(
+            key: ValueKey('action-$label'),
+            action: action,
+            label: label,
+            onPressed: () => context.push(route),
+          ),
+      ],
     );
   }
 }
