@@ -6,14 +6,19 @@ import 'package:material_ui/material_ui.dart';
 import 'package:mobile/core/router/app_router.dart';
 import 'package:mobile/core/theme/motion.dart';
 import 'package:mobile/core/theme/widgets/aero_orb_button.dart';
+import 'package:mobile/core/theme/widgets/aero_segmented_switch.dart';
 import 'package:mobile/core/theme/widgets/aero_top_bar.dart';
 import 'package:mobile/core/services/permission_service.dart';
 import 'package:mobile/features/map/data/readings_query.dart';
 import 'package:mobile/features/map/presentation/filter_sheet.dart';
+import 'package:mobile/features/map/presentation/heatmap_blob_layer.dart';
+import 'package:mobile/features/map/presentation/heatmap_layer.dart';
 import 'package:mobile/features/map/presentation/map_providers.dart';
 import 'package:mobile/features/map/presentation/map_screen.dart';
+import 'package:mobile/features/map/presentation/spot_markers_layer.dart';
 import 'package:mobile/features/sensing/data/location_providers.dart';
 import 'package:mobile/features/sensing/data/location_service.dart';
+import 'package:mobile/features/settings/data/settings_repository.dart';
 import 'package:mobile/features/spots/data/spot_providers.dart';
 import 'package:mobile/features/walk/presentation/walk_controller.dart';
 
@@ -44,6 +49,18 @@ class _FakeWalkController extends WalkController {
   WalkState build() => initial;
 }
 
+/// In-memory layer mode, so map tests never touch shared preferences.
+class _FakeMapLayerMode extends MapLayerModeNotifier {
+  _FakeMapLayerMode(this.initial);
+  final MapLayerMode initial;
+
+  @override
+  Future<MapLayerMode> build() async => initial;
+
+  @override
+  Future<void> setMode(MapLayerMode mode) async => state = AsyncData(mode);
+}
+
 class _FakePermissions implements PermissionService {
   _FakePermissions({this.granted = true});
   final bool granted;
@@ -63,6 +80,7 @@ Future<void> pumpMap(
   bool granted = true,
   bool serviceEnabled = true,
   WalkState walk = const WalkState(),
+  MapLayerMode layerMode = MapLayerMode.both,
 }) async {
   final router = GoRouter(
     routes: [
@@ -95,6 +113,7 @@ Future<void> pumpMap(
         ),
         walkControllerProvider.overrideWith(() => _FakeWalkController(walk)),
         aeroMotionEnabledProvider.overrideWithValue(false),
+        mapLayerModeProvider.overrideWith(() => _FakeMapLayerMode(layerMode)),
       ],
       child: MaterialApp.router(routerConfig: router),
     ),
@@ -242,11 +261,26 @@ void main() {
       final rect = tester.getRect(find.byKey(key));
       expect(rect.overlaps(dock), isFalse, reason: '$key overlaps the dock');
     }
+    final layerSwitch = tester.getRect(find.byKey(MapScreen.layerSwitchKey));
+    final topBar = tester.getRect(find.byType(AeroTopBar));
+    for (final (name, rect) in [
+      ('top bar', topBar),
+      ('dock', dock),
+      ('attribution', tester.getRect(find.byKey(MapScreen.attributionKey))),
+      ('center key', tester.getRect(find.byKey(MapScreen.centerKeyKey))),
+    ]) {
+      expect(
+        rect.overlaps(layerSwitch),
+        isFalse,
+        reason: 'layer switch overlaps the $name',
+      );
+    }
     final screen = Offset.zero & tester.view.physicalSize;
     for (final finder in [
       find.byKey(MapScreen.dockKey),
       find.byKey(MapScreen.attributionKey),
       find.byKey(MapScreen.centerKeyKey),
+      find.byKey(MapScreen.layerSwitchKey),
     ]) {
       final rect = tester.getRect(finder);
       expect(screen.contains(rect.topLeft), isTrue);
@@ -293,5 +327,99 @@ void main() {
       lessThanOrEqualTo(dockRect.left),
     );
     expectNoOverlap(tester);
+  });
+
+  group('layer switcher', () {
+    const expected = {
+      MapLayerMode.both: (blobs: true, dots: true),
+      MapLayerMode.heatmap: (blobs: true, dots: false),
+      MapLayerMode.dots: (blobs: false, dots: true),
+      MapLayerMode.off: (blobs: false, dots: false),
+    };
+
+    void expectLayers(MapLayerMode mode) {
+      final layers = expected[mode]!;
+      expect(
+        find.byType(HeatmapBlobLayer),
+        layers.blobs ? findsOneWidget : findsNothing,
+        reason: 'blob layer in $mode',
+      );
+      expect(
+        find.byType(HeatmapLayer),
+        layers.dots ? findsOneWidget : findsNothing,
+        reason: 'dot layer in $mode',
+      );
+      expect(find.byType(SpotMarkersLayer), findsOneWidget);
+    }
+
+    for (final mode in MapLayerMode.values) {
+      testWidgets('$mode shows exactly its layers', (tester) async {
+        await pumpMap(tester, layerMode: mode);
+        expectLayers(mode);
+        expect(find.byKey(const ValueKey('location-marker')), findsOneWidget);
+        final toggle = tester.widget<AeroSegmentedSwitch<MapLayerMode>>(
+          find.byKey(MapScreen.layerSwitchKey),
+        );
+        expect(toggle.value, mode);
+      });
+    }
+
+    testWidgets('shows the four labelled segments', (tester) async {
+      await pumpMap(tester);
+      for (final label in ['BOTH', 'HEATMAP', 'DOTS', 'OFF']) {
+        expect(find.text(label), findsOneWidget);
+      }
+    });
+
+    testWidgets('tapping a segment switches the layers', (tester) async {
+      tester.view.physicalSize = const Size(800, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await pumpMap(tester);
+      for (final mode in [
+        MapLayerMode.off,
+        MapLayerMode.dots,
+        MapLayerMode.heatmap,
+        MapLayerMode.both,
+      ]) {
+        await tester.tap(find.byKey(AeroSegmentedSwitch.segmentKey(mode)));
+        await tester.pump();
+        expectLayers(mode);
+      }
+    });
+
+    testWidgets('portrait: sits below the top bar', (tester) async {
+      await pumpAt(tester, const Size(320, 640));
+      expect(tester.takeException(), isNull);
+      final layerSwitch = tester.getRect(find.byKey(MapScreen.layerSwitchKey));
+      expect(
+        layerSwitch.top,
+        greaterThanOrEqualTo(tester.getRect(find.byType(AeroTopBar)).bottom),
+      );
+      expect(
+        layerSwitch.bottom,
+        lessThanOrEqualTo(
+          tester.getRect(find.byKey(MapScreen.centerKeyKey)).top,
+        ),
+      );
+    });
+
+    testWidgets('landscape: stays left of the rail, above the attribution', (
+      tester,
+    ) async {
+      await pumpAt(tester, const Size(640, 320));
+      expect(tester.takeException(), isNull);
+      final layerSwitch = tester.getRect(find.byKey(MapScreen.layerSwitchKey));
+      expect(
+        layerSwitch.right,
+        lessThanOrEqualTo(tester.getRect(find.byKey(MapScreen.dockKey)).left),
+      );
+      expect(
+        layerSwitch.bottom,
+        lessThanOrEqualTo(
+          tester.getRect(find.byKey(MapScreen.attributionKey)).top,
+        ),
+      );
+    });
   });
 }

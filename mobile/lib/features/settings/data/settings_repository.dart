@@ -54,6 +54,25 @@ enum VisualizerMode {
 /// Default visualizer mode.
 const VisualizerMode defaultVisualizerMode = VisualizerMode.spectrum;
 
+/// Which reading layers the Map screen draws. Spot markers and the location
+/// marker are always shown.
+enum MapLayerMode {
+  /// Heatmap blobs with the reading dots on top.
+  both,
+
+  /// Heatmap blobs only.
+  heatmap,
+
+  /// Reading dots only.
+  dots,
+
+  /// Neither blobs nor dots.
+  off,
+}
+
+/// Default map layer mode.
+const MapLayerMode defaultMapLayerMode = MapLayerMode.both;
+
 /// Persists user settings in `shared_preferences`.
 class SettingsRepository {
   const SettingsRepository();
@@ -61,6 +80,7 @@ class SettingsRepository {
   static const String storageThresholdKey = 'storage_threshold_bytes';
   static const String micCalibrationOffsetKey = 'mic_calibration_offset_db';
   static const String visualizerModeKey = 'visualizer_mode';
+  static const String mapLayerModeKey = 'map_layer_mode';
 
   Future<int> loadStorageThresholdBytes() async {
     final prefs = await SharedPreferences.getInstance();
@@ -100,6 +120,20 @@ class SettingsRepository {
   Future<void> saveVisualizerMode(VisualizerMode mode) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(visualizerModeKey, mode.name);
+  }
+
+  Future<MapLayerMode> loadMapLayerMode() async {
+    final prefs = await SharedPreferences.getInstance();
+    final stored = prefs.getString(mapLayerModeKey);
+    for (final mode in MapLayerMode.values) {
+      if (mode.name == stored) return mode;
+    }
+    return defaultMapLayerMode;
+  }
+
+  Future<void> saveMapLayerMode(MapLayerMode mode) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(mapLayerModeKey, mode.name);
   }
 }
 
@@ -182,4 +216,27 @@ class VisualizerModeNotifier extends AsyncNotifier<VisualizerMode> {
 final visualizerModeProvider =
     AsyncNotifierProvider<VisualizerModeNotifier, VisualizerMode>(
       VisualizerModeNotifier.new,
+    );
+
+/// The Map screen layer mode. Falls back to [MapLayerMode.both] if
+/// preferences cannot be read.
+class MapLayerModeNotifier extends AsyncNotifier<MapLayerMode> {
+  @override
+  Future<MapLayerMode> build() async {
+    try {
+      return await ref.read(settingsRepositoryProvider).loadMapLayerMode();
+    } catch (_) {
+      return defaultMapLayerMode;
+    }
+  }
+
+  Future<void> setMode(MapLayerMode mode) async {
+    state = AsyncData(mode);
+    await ref.read(settingsRepositoryProvider).saveMapLayerMode(mode);
+  }
+}
+
+final mapLayerModeProvider =
+    AsyncNotifierProvider<MapLayerModeNotifier, MapLayerMode>(
+      MapLayerModeNotifier.new,
     );
