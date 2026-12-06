@@ -6,6 +6,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:mobile/app.dart';
 import 'package:mobile/core/router/app_router.dart';
 import 'package:mobile/core/services/permission_service.dart';
+import 'package:mobile/features/scan3d/data/ar_channel.dart';
+import 'package:mobile/features/scan3d/data/ar_providers.dart';
 
 Future<ProviderContainer> pumpApp(
   WidgetTester tester, {
@@ -14,6 +16,7 @@ Future<ProviderContainer> pumpApp(
   final container = ProviderContainer(
     overrides: [
       requiredPermissionsGrantedProvider.overrideWith((ref) => granted()),
+      arChannelProvider.overrideWithValue(FakeArChannel()),
     ],
   );
   addTearDown(container.dispose);
@@ -60,7 +63,7 @@ void main() {
     router.go(AppRoutes.viewerFor('xyz'));
     await tester.pumpAndSettle();
     expect(appBarTitle('3D viewer'), findsOneWidget);
-      expect(find.text('Spot not found'), findsOneWidget);
+    expect(find.text('Spot not found'), findsOneWidget);
   });
 
   testWidgets('redirects to onboarding when permissions are missing', (
