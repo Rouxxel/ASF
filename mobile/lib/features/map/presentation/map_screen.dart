@@ -36,6 +36,9 @@ class MapScreen extends ConsumerStatefulWidget {
   /// Key of the orb dock.
   static const Key dockKey = ValueKey('map.dock');
 
+  /// Key of the marker's accuracy ring.
+  static const Key accuracyRingKey = ValueKey('map.accuracyRing');
+
   @override
   ConsumerState<MapScreen> createState() => _MapScreenState();
 }
@@ -245,6 +248,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
       if (blobs) const HeatmapBlobLayer(),
       if (dots) const HeatmapLayer(),
       const SpotMarkersLayer(),
+      _buildAccuracyLayer(),
       _buildLocationLayer(),
     ];
   }
@@ -254,6 +258,27 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     userAgentPackageName: mapUserAgentPackageName,
     tileProvider: ref.watch(tileProviderProvider),
   );
+
+  /// Faint ring of the marker's accuracy radius, shown only when the fix is
+  /// worse than [kMarkerAccuracyRingMinM].
+  Widget _buildAccuracyLayer() {
+    final location = ref.watch(mapLocationProvider);
+    final position = location.position;
+    return CircleLayer(
+      circles: [
+        if (location.showsAccuracyRing && position != null)
+          CircleMarker(
+            key: MapScreen.accuracyRingKey,
+            point: position,
+            radius: location.accuracyMeters!,
+            useRadiusInMeter: true,
+            color: AsfColors.extra.withValues(alpha: 0.12),
+            borderColor: AsfColors.extra.withValues(alpha: 0.35),
+            borderStrokeWidth: 1,
+          ),
+      ],
+    );
+  }
 
   Widget _buildLocationLayer() {
     final position = ref.watch(mapLocationProvider).position;
