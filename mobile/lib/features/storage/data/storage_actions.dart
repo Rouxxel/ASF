@@ -127,7 +127,16 @@ class StorageActions {
     }
   }
 
-  Future<void> _compact() => _db.customStatement('VACUUM');
+  /// Rebuilds the database file without free pages and folds the write-ahead
+  /// log back into it. `VACUUM` cannot run inside a transaction, so callers
+  /// run this after their delete transaction has committed. In WAL mode the
+  /// vacuumed pages land in the `-wal` file first; the `TRUNCATE` checkpoint
+  /// copies them into the main file, shrinks it and empties the log. Outside
+  /// WAL mode the checkpoint is a no-op.
+  Future<void> _compact() async {
+    await _db.customStatement('VACUUM');
+    await _db.customStatement('PRAGMA wal_checkpoint(TRUNCATE)');
+  }
 }
 
 /// Storage delete actions bound to the app database and documents folder.

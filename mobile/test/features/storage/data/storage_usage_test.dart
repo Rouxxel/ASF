@@ -124,6 +124,77 @@ void main() {
     expect(await directoryBytes(p.join(tmp.path, 'nope')), 0);
   });
 
+  test('empty tables report walk data as 0 B but keep the file size', () async {
+    await write('asf.sqlite', 40 * 1024);
+    await write('asf.sqlite-wal', 512);
+    await write('tile_cache/a/1.tile', 300);
+
+    final usage = await calculateStorageUsage(
+      [],
+      paths,
+      counts: await countWalkData(database),
+    );
+
+    expect(usage.walkDataBytes, 0);
+    expect(usage.databaseFileBytes, 40 * 1024 + 512);
+    expect(usage.totalBytes, 300);
+  });
+
+  test('a single spot or waypoint keeps the real database size', () async {
+    await write('asf.sqlite', 40 * 1024);
+    final a = await repo.create(spot('A'));
+
+    final withSpot = await calculateStorageUsage(
+      [a],
+      paths,
+      counts: await countWalkData(database),
+    );
+    expect(withSpot.walkDataBytes, 40 * 1024);
+    expect(withSpot.totalBytes, 40 * 1024);
+
+    const waypointOnly = WalkDataCounts(walks: 0, readings: 0, waypoints: 1);
+    final withWaypoint = await calculateStorageUsage(
+      [],
+      paths,
+      counts: waypointOnly,
+    );
+    expect(withWaypoint.walkDataBytes, 40 * 1024);
+  });
+
+  test('unknown counts keep the real database size', () async {
+    await write('asf.sqlite', 8192);
+    final usage = await calculateStorageUsage([], paths);
+    expect(usage.walkDataBytes, 8192);
+    expect(usage.databaseFileBytes, 8192);
+  });
+
+  test('counts spots and waypoints for the emptiness check', () async {
+    final empty = await countWalkData(database);
+    expect(empty.isEmpty, isTrue);
+    expect(empty.spots, 0);
+    expect(empty.waypoints, 0);
+
+    final a = await repo.create(spot('A'));
+    await database
+        .into(database.spot3dWaypoints)
+        .insert(
+          db.Spot3dWaypointsCompanion.insert(
+            spotId: a.id!,
+            posX: 0,
+            posY: 0,
+            posZ: 0,
+            dbValue: 55,
+            offsetMs: 0,
+          ),
+        );
+
+    final counts = await countWalkData(database);
+    expect(counts.spots, 1);
+    expect(counts.waypoints, 1);
+    expect(counts.walks, 0);
+    expect(counts.isEmpty, isFalse);
+  });
+
   test('counts walks and readings in the database', () async {
     expect((await countWalkData(database)).walks, 0);
     final walk = await database

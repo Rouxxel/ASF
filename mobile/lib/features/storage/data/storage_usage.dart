@@ -34,14 +34,27 @@ class SpotStorageUsage {
   int get totalBytes => glbBytes + photoBytes;
 }
 
-/// Number of recorded walks and sound readings in the database.
+/// Row counts of the database tables. Walks and readings are shown on the
+/// Storage screen; spots and waypoints only decide whether the database is
+/// empty (see [isEmpty]).
 class WalkDataCounts {
-  const WalkDataCounts({required this.walks, required this.readings});
+  const WalkDataCounts({
+    required this.walks,
+    required this.readings,
+    this.spots = 0,
+    this.waypoints = 0,
+  });
 
   static const zero = WalkDataCounts(walks: 0, readings: 0);
 
   final int walks;
   final int readings;
+  final int spots;
+  final int waypoints;
+
+  /// Whether every table (walks, readings, spots, waypoints) has no rows.
+  bool get isEmpty =>
+      walks == 0 && readings == 0 && spots == 0 && waypoints == 0;
 }
 
 /// Storage used by the app: spots (with a per-spot breakdown), walk data in
@@ -50,6 +63,7 @@ class StorageUsage {
   const StorageUsage(
     this.spots, {
     this.walkDataBytes = 0,
+    this.databaseFileBytes = 0,
     this.walkCount = 0,
     this.readingCount = 0,
     this.tileCacheBytes = 0,
@@ -57,8 +71,12 @@ class StorageUsage {
 
   final List<SpotStorageUsage> spots;
 
-  /// Size of the database file and its side files.
+  /// Bytes attributed to walk data: the database file size, or 0 when every
+  /// table is empty (an empty schema still occupies a few pages on disk).
   final int walkDataBytes;
+
+  /// Real size of the database file and its side files, for diagnostics.
+  final int databaseFileBytes;
   final int walkCount;
   final int readingCount;
 
@@ -72,11 +90,12 @@ class StorageUsage {
 
 /// Measures the files of [spots], the database file and the tile cache on
 /// disk. Spots without an id are skipped. Missing or unreadable files and
-/// folders count as 0 bytes.
+/// folders count as 0 bytes. When [counts] shows every table empty, walk
+/// data is reported as 0 bytes; without [counts] the file size is kept.
 Future<StorageUsage> calculateStorageUsage(
   List<Spot> spots,
   AppPaths paths, {
-  WalkDataCounts counts = WalkDataCounts.zero,
+  WalkDataCounts? counts,
 }) async {
   final result = <SpotStorageUsage>[];
   for (final spot in spots) {
@@ -91,11 +110,13 @@ Future<StorageUsage> calculateStorageUsage(
       ),
     );
   }
+  final fileBytes = await databaseBytes(paths);
   return StorageUsage(
     result,
-    walkDataBytes: await databaseBytes(paths),
-    walkCount: counts.walks,
-    readingCount: counts.readings,
+    walkDataBytes: (counts?.isEmpty ?? false) ? 0 : fileBytes,
+    databaseFileBytes: fileBytes,
+    walkCount: counts?.walks ?? 0,
+    readingCount: counts?.readings ?? 0,
     tileCacheBytes: await directoryBytes(tileCacheDir(paths)),
   );
 }
@@ -126,7 +147,7 @@ Future<int> directoryBytes(String path) async {
   }
 }
 
-/// Counts walks and sound readings in [database].
+/// Counts the rows of every table in [database].
 Future<WalkDataCounts> countWalkData(AppDatabase database) async {
   Future<int> count(TableInfo<Table, dynamic> table) async {
     final c = countAll();
@@ -137,6 +158,8 @@ Future<WalkDataCounts> countWalkData(AppDatabase database) async {
   return WalkDataCounts(
     walks: await count(database.walkSessions),
     readings: await count(database.soundReadings),
+    spots: await count(database.spots),
+    waypoints: await count(database.spot3dWaypoints),
   );
 }
 
