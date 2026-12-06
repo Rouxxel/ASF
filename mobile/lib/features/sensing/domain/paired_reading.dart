@@ -8,6 +8,7 @@ class PairedReading {
     required this.dbMin,
     required this.dbMax,
     required this.recordedAt,
+    this.nowDb,
   });
 
   final double lat;
@@ -17,6 +18,10 @@ class PairedReading {
   final double dbMin;
   final double dbMax;
   final DateTime recordedAt;
+
+  /// Instant (fast-weighted) calibrated level at [recordedAt]; null when no
+  /// finite level was available.
+  final double? nowDb;
 
   @override
   bool operator ==(Object other) =>
@@ -28,14 +33,16 @@ class PairedReading {
           other.dbAvg == dbAvg &&
           other.dbMin == dbMin &&
           other.dbMax == dbMax &&
-          other.recordedAt == recordedAt;
+          other.recordedAt == recordedAt &&
+          other.nowDb == nowDb;
 
   @override
   int get hashCode =>
-      Object.hash(lat, lon, accuracyM, dbAvg, dbMin, dbMax, recordedAt);
+      Object.hash(lat, lon, accuracyM, dbAvg, dbMin, dbMax, recordedAt, nowDb);
 
   @override
   String toString() =>
       'PairedReading(lat: $lat, lon: $lon, accuracyM: $accuracyM, '
-      'dbAvg: $dbAvg, dbMin: $dbMin, dbMax: $dbMax, recordedAt: $recordedAt)';
+      'dbAvg: $dbAvg, dbMin: $dbMin, dbMax: $dbMax, recordedAt: $recordedAt, '
+      'nowDb: $nowDb)';
 }

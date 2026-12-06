@@ -152,6 +152,7 @@ erDiagram
         real db_min
         real db_max
         datetime recorded_at
+        real now_db "nullable, schema v2"
     }
     SPOTS {
         int id PK
@@ -179,6 +180,7 @@ erDiagram
 ```
 
 Notes:
+- `sound_readings.now_db` (schema v2) is the instant fast-weighted, calibrated NOW level at the moment the reading was logged, next to the windowed `db_avg`/`db_min`/`db_max`. It is null for readings stored before v2 (the v1 to v2 migration adds the column with `addColumn` and leaves existing rows null) and when no finite level was available.
 - `sound_readings.session_id` is null for one-off readings. Deleting a session deletes its readings. Deleting a spot deletes its waypoints and its files on disk.
 - `glb_path` and `photo_path` are paths relative to the app documents directory, not absolute, so they survive reinstalls of the same data.
 - Indexes: `sound_readings(recorded_at)`, `sound_readings(latitude, longitude)`, `spots(tag)`, `spot_3d_waypoints(spot_id)`.
