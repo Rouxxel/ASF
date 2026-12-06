@@ -1,12 +1,19 @@
+import 'dart:io';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/router/app_router.dart';
+import '../../../core/services/app_paths.dart';
 import '../../../core/theme/tokens.dart';
+import '../../../core/theme/widgets/aero_background.dart';
+import '../../../core/theme/widgets/aero_hardware_key.dart';
+import '../../../core/theme/widgets/aero_lcd_display.dart';
+import '../../../core/theme/widgets/aero_toggle.dart';
+import '../../../core/theme/widgets/aero_top_bar.dart';
 import '../../../core/theme/widgets/gel_button.dart';
 import '../../../core/theme/widgets/glass_panel.dart';
-import '../../../core/theme/widgets/led_readout.dart';
 import '../../map/domain/db_color_scale.dart';
 import '../../sensing/domain/reading_gate.dart';
 import '../domain/spot_tag.dart';
@@ -14,8 +21,18 @@ import 'pin_controller.dart';
 
 /// Pins the current location with its sound level, a tag, notes and an
 /// optional photo.
+///
+/// Obsidian Aero layout: hardware header, backdrop, an LCD dB readout, tag
+/// toggle pills and notes on glass, a chrome-framed photo thumbnail and a gel
+/// save button. Wide landscape boxes split into two scrolling columns.
 class QuickPinScreen extends ConsumerStatefulWidget {
   const QuickPinScreen({super.key});
+
+  /// Key of the LCD level readout.
+  static const Key levelKey = ValueKey('quickPin.level');
+
+  /// Key of the chrome frame around the photo thumbnail.
+  static const Key photoFrameKey = ValueKey('quickPin.photoFrame');
 
   @override
   ConsumerState<QuickPinScreen> createState() => _QuickPinScreenState();
@@ -24,6 +41,9 @@ class QuickPinScreen extends ConsumerStatefulWidget {
 class _QuickPinScreenState extends ConsumerState<QuickPinScreen> {
   final _notes = TextEditingController();
   final _customTag = TextEditingController();
+
+  /// Narrowest box that gets the two-column landscape layout.
+  static const double _twoColumnMinWidth = 560;
 
   @override
   void dispose() {
@@ -54,85 +74,98 @@ class _QuickPinScreenState extends ConsumerState<QuickPinScreen> {
 
     final state = ref.watch(pinControllerProvider);
     final controller = ref.read(pinControllerProvider.notifier);
-    final stats = state.stats;
+    final paths = ref.watch(appPathsProvider).value;
+    final live = state.stats != null;
+
+    final level = _LevelReadout(state: state);
+    final tags = _TagPanel(
+      state: state,
+      controller: controller,
+      customTag: _customTag,
+      notes: _notes,
+    );
+    final photo = _PhotoPanel(
+      state: state,
+      controller: controller,
+      paths: paths,
+    );
+    final error = state.error == null ? null : _ErrorStrip(_message(state));
+    final save = Center(
+      child: GelButton(
+        onPressed: state.canSave && !state.isCapturingPhoto
+            ? () => controller.save(notes: _notes.text)
+            : null,
+        child: Text(
+          state.isSaving ? 'Saving...' : 'Save spot',
+          maxLines: 1,
+          softWrap: false,
+          overflow: TextOverflow.ellipsis,
+        ),
+      ),
+    );
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Quick pin')),
-      body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            LedReadout(
-              label: 'LEQ dB',
-              value: stats == null ? '--' : stats.leq.round().toString(),
-              color: stats == null
-                  ? AsfColors.silver
-                  : DbColorScale.colorFor(stats.leq),
-              fontSize: 48,
-            ),
-            const SizedBox(height: 16),
-            GlassPanel(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+      appBar: AeroTopBar(
+        title: 'Quick pin',
+        status: AeroStatusLed(
+          label: live ? 'MIC LIVE' : 'MIC IDLE',
+          active: live,
+        ),
+      ),
+      body: AeroBackground(
+        child: SafeArea(
+          top: false,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final wide =
+                  constraints.maxWidth > constraints.maxHeight &&
+                  constraints.maxWidth >= _twoColumnMinWidth;
+              if (!wide) {
+                return ListView(
+                  padding: const EdgeInsets.all(16),
+                  children: [
+                    level,
+                    const SizedBox(height: 16),
+                    tags,
+                    const SizedBox(height: 16),
+                    photo,
+                    if (error != null) ...[const SizedBox(height: 16), error],
+                    const SizedBox(height: 24),
+                    save,
+                  ],
+                );
+              }
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Text('Tag'),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      for (final tag in SpotTag.presets)
-                        ChoiceChip(
-                          label: Text(tag.label),
-                          selected: state.tag == tag,
-                          onSelected: (selected) {
-                            _customTag.clear();
-                            controller.selectTag(selected ? tag : null);
-                          },
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: _customTag,
-                    decoration: InputDecoration(
-                      labelText: 'Custom tag',
-                      hintText: SpotTag.suggestedLabels.first,
+                  Expanded(
+                    flex: 2,
+                    child: ListView(
+                      padding: const EdgeInsets.fromLTRB(16, 16, 8, 16),
+                      children: [
+                        level,
+                        const SizedBox(height: 16),
+                        photo,
+                        if (error != null) ...[
+                          const SizedBox(height: 16),
+                          error,
+                        ],
+                        const SizedBox(height: 16),
+                        save,
+                      ],
                     ),
-                    onChanged: (text) =>
-                        controller.selectTag(SpotTag.parse(text)),
                   ),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: _notes,
-                    decoration: const InputDecoration(labelText: 'Notes'),
-                    minLines: 2,
-                    maxLines: 4,
-                    textCapitalization: TextCapitalization.sentences,
+                  Expanded(
+                    flex: 3,
+                    child: ListView(
+                      padding: const EdgeInsets.fromLTRB(8, 16, 16, 16),
+                      children: [tags],
+                    ),
                   ),
                 ],
-              ),
-            ),
-            const SizedBox(height: 16),
-            _PhotoRow(state: state, controller: controller),
-            if (state.error != null) ...[
-              const SizedBox(height: 16),
-              Text(
-                _message(state),
-                key: const Key('pin-error'),
-                style: const TextStyle(color: AsfColors.accent),
-              ),
-            ],
-            const SizedBox(height: 24),
-            Center(
-              child: GelButton(
-                onPressed: state.canSave && !state.isCapturingPhoto
-                    ? () => controller.save(notes: _notes.text)
-                    : null,
-                child: Text(state.isSaving ? 'Saving...' : 'Save spot'),
-              ),
-            ),
-          ],
+              );
+            },
+          ),
         ),
       ),
     );
@@ -169,34 +202,255 @@ class _QuickPinScreenState extends ConsumerState<QuickPinScreen> {
   }
 }
 
-class _PhotoRow extends StatelessWidget {
-  const _PhotoRow({required this.state, required this.controller});
+/// LCD `LEQ dB` readout; the glow follows the level band.
+class _LevelReadout extends StatelessWidget {
+  const _LevelReadout({required this.state});
 
   final PinState state;
-  final PinController controller;
+
+  static Color _glowFor(double db) => switch (DbColorScale.bandFor(db)) {
+    DbBand.green => AsfColors.phosphorEmerald,
+    DbBand.yellow || DbBand.orange => AsfColors.amberPeak,
+    DbBand.red => AsfColors.crimsonPulse,
+  };
 
   @override
   Widget build(BuildContext context) {
-    final hasPhoto = state.photoPath != null;
-    return Wrap(
-      spacing: 12,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        GelButton(
-          onPressed: state.isCapturingPhoto || state.isSaving
-              ? null
-              : controller.capturePhoto,
-          child: Text(hasPhoto ? 'Retake photo' : 'Add photo (optional)'),
-        ),
-        if (hasPhoto) ...[
-          const Text('Photo attached'),
-          IconButton(
-            tooltip: 'Remove photo',
-            onPressed: state.isSaving ? null : controller.removePhoto,
-            icon: const Icon(Icons.close),
+    final stats = state.stats;
+    return AeroLcdDisplay(
+      key: QuickPinScreen.levelKey,
+      label: 'LEQ',
+      value: stats == null ? '--' : stats.leq.round().toString(),
+      unit: 'dB',
+      glowColor: stats == null ? AsfColors.textMuted : _glowFor(stats.leq),
+      valueFontSize: 48,
+    );
+  }
+}
+
+/// Uppercase muted caption above a group of controls.
+class _SectionLabel extends StatelessWidget {
+  const _SectionLabel(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Text(
+      text,
+      maxLines: 1,
+      softWrap: false,
+      overflow: TextOverflow.ellipsis,
+      style: Theme.of(context).textTheme.labelLarge?.copyWith(
+        color: AsfColors.textMuted,
+        letterSpacing: 1.2,
+        shadows: AsfShadows.text,
+      ),
+    );
+  }
+}
+
+/// Glass panel with the preset tag pills, the custom tag and the notes.
+class _TagPanel extends StatelessWidget {
+  const _TagPanel({
+    required this.state,
+    required this.controller,
+    required this.customTag,
+    required this.notes,
+  });
+
+  final PinState state;
+  final PinController controller;
+  final TextEditingController customTag;
+  final TextEditingController notes;
+
+  @override
+  Widget build(BuildContext context) {
+    return GlassPanel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const _SectionLabel('TAG'),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final tag in SpotTag.presets)
+                AeroToggle(
+                  label: tag.label,
+                  value: state.tag == tag,
+                  onChanged: (selected) {
+                    customTag.clear();
+                    controller.selectTag(selected ? tag : null);
+                  },
+                ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: customTag,
+            decoration: InputDecoration(
+              labelText: 'Custom tag',
+              hintText: SpotTag.suggestedLabels.first,
+            ),
+            onChanged: (text) => controller.selectTag(SpotTag.parse(text)),
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            controller: notes,
+            decoration: const InputDecoration(labelText: 'Notes'),
+            minLines: 2,
+            maxLines: 4,
+            textCapitalization: TextCapitalization.sentences,
           ),
         ],
-      ],
+      ),
+    );
+  }
+}
+
+/// Glass panel with the optional photo: a chrome-framed thumbnail once taken,
+/// a gel capture button and a remove key.
+class _PhotoPanel extends StatelessWidget {
+  const _PhotoPanel({
+    required this.state,
+    required this.controller,
+    required this.paths,
+  });
+
+  final PinState state;
+  final PinController controller;
+  final AppPaths? paths;
+
+  @override
+  Widget build(BuildContext context) {
+    final photoPath = state.photoPath;
+    final hasPhoto = photoPath != null;
+    final busy = state.isCapturingPhoto || state.isSaving;
+    return GlassPanel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const _SectionLabel('PHOTO'),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 12,
+            runSpacing: 12,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              if (hasPhoto)
+                _ChromeThumbnail(
+                  file: paths == null
+                      ? null
+                      : File(paths!.toAbsolute(photoPath)),
+                ),
+              GelButton(
+                onPressed: busy ? null : controller.capturePhoto,
+                child: Text(
+                  hasPhoto ? 'Retake photo' : 'Add photo (optional)',
+                  maxLines: 1,
+                  softWrap: false,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (hasPhoto)
+                Tooltip(
+                  message: 'Remove photo',
+                  child: AeroHardwareKey(
+                    icon: Icons.close,
+                    label: 'REMOVE',
+                    onPressed: state.isSaving ? null : controller.removePhoto,
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Photo thumbnail inside a liquid-chrome bezel.
+class _ChromeThumbnail extends StatelessWidget {
+  const _ChromeThumbnail({required this.file});
+
+  /// Photo file, or null while the app paths are still loading.
+  final File? file;
+
+  static const double _size = 88;
+  static const double _bezel = 3;
+
+  @override
+  Widget build(BuildContext context) {
+    const placeholder = ColoredBox(
+      color: AsfColors.obsidianVoid,
+      child: Center(
+        child: Icon(Icons.photo_camera, color: AsfColors.textMuted),
+      ),
+    );
+    return Semantics(
+      image: true,
+      label: 'Photo attached',
+      child: DecoratedBox(
+        key: QuickPinScreen.photoFrameKey,
+        decoration: BoxDecoration(
+          gradient: AsfGradients.liquidChrome,
+          borderRadius: const BorderRadius.all(Radius.circular(12)),
+          border: Border.all(color: AsfColors.chromeLight),
+          boxShadow: AsfShadows.depth,
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(_bezel),
+          child: ClipRRect(
+            borderRadius: const BorderRadius.all(Radius.circular(9)),
+            child: SizedBox.square(
+              dimension: _size,
+              child: file == null
+                  ? placeholder
+                  : Image.file(
+                      file!,
+                      fit: BoxFit.cover,
+                      cacheWidth: 256,
+                      excludeFromSemantics: true,
+                      errorBuilder: (_, _, _) => placeholder,
+                    ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Smoked-glass strip with the current error message.
+class _ErrorStrip extends StatelessWidget {
+  const _ErrorStrip(this.message);
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    return GlassPanel(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      borderRadius: const BorderRadius.all(Radius.circular(14)),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(Icons.error_outline, color: AsfColors.crimsonPulse),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              message,
+              key: const Key('pin-error'),
+              style: const TextStyle(
+                color: AsfColors.textPrimary,
+                shadows: AsfShadows.text,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
