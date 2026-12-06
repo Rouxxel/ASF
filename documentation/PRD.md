@@ -1,4 +1,4 @@
-# Product Requirements Document (PRD)
+﻿# Product Requirements Document (PRD)
 ## Acoustic Spot Finder — Mobile v1 (Offline-First Flutter Edition)
 
 **Version:** 1.0 (Mobile-Only MVP)  
@@ -91,3 +91,5 @@ Unlike standard map apps that only show static venues, Acoustic Spot Finder comb
 2. **Milestone 2 — Spot Pinning & Filters:** Tagging system, photo attachments, time-of-day / $\text{dB}$ filtering, and spot detail cards.
 3. **Milestone 3 — ARCore 3D Bubble Prototype:** Kotlin platform channel capturing 30-second ARCore point clouds/meshes + synced $(x,y,z)$ $\text{dB}$ waypoints exported to `.glb`.
 4. **Milestone 4 — 3D Viewer & Polish:** Interactive `.glb` inspection screen with acoustic waypoints, storage cleanup tools, and battery/GPS accuracy guardrails.
+
+5. **Milestone 5 - Obsidian Aero UI Overhaul:** Full visual implementation of [AESTHETIC.md](AESTHETIC.md) on every screen (hardware header bar, orientation-aware backgrounds, glass orb dock, glass sheets and hardware sliders), a car-radio Walk deck with a functional microphone calibration knob (-10 to +10 dB), Pause/Resume for walks, a live LED visualizer with two user-selectable modes (frequency spectrum and level history), portrait and landscape support, and a branded splash screen and launcher icon.

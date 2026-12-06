@@ -55,6 +55,8 @@ Exact versions are pinned by `mobile/pubspec.lock`. Use the latest versions comp
 | Tile caching | `flutter_map_cache` + `dio_cache_interceptor_file_store` (or equivalent) | FR-1.4 offline reuse of viewed tiles |
 | Heatmap | Custom `CustomPainter` layer / `CircleLayer` | Avoids an unmaintained heatmap package, keeps 60 FPS via aggregation |
 | Microphone dB | `noise_meter` | Stream of dB values from the mic. `record` is the fallback if it proves unreliable |
+| Microphone PCM | `audio_streamer` (MIT, already used by `noise_meter`) as a direct dependency | Raw sample frames for the spectrum visualizer; frames stay in memory only |
+| FFT | Small radix-2 FFT written in Dart in `sensing/domain` | No extra dependency; 1024-point frames reduced to 24 log-spaced bands |
 | Location | `geolocator` | Position, accuracy, foreground service for walk logging |
 | Heading / motion | `sensors_plus` | Compass heading for spot anchoring, motion for adaptive sampling |
 | Battery | `battery_plus` | Pause polling under 15% |
@@ -63,6 +65,8 @@ Exact versions are pinned by `mobile/pubspec.lock`. Use the latest versions comp
 | 3D viewer | Chosen in milestone 4 (candidates: `flutter_3d_controller`, a native Filament/SceneView view, `flutter_scene`) | Must render a local `.glb` offline with orbit/zoom and build on Android. Waypoints are injected as nodes |
 | 3D capture | Kotlin + ARCore SDK (`com.google.ar:core`) via `MethodChannel` / `EventChannel` | No Flutter package does what the PRD needs |
 | Fonts | Inter and JetBrains Mono (SIL OFL) bundled as assets | Offline, no runtime font download |
+| Splash and launcher icon | dev: `flutter_native_splash`, `flutter_launcher_icons` (both MIT) | Generate the Android splash (12+ and legacy) and launcher icons from the brand mark at build time |
+| Asset processing | Python 3 with OpenCV + Pillow, script in `mobile/tool/asset_pipeline/` | Cuts orb bases, removes baked label text, converts backgrounds to WebP. Run manually; outputs are committed |
 | Lints | `flutter_lints` | Already present |
 | Tests | `flutter_test`, `drift` in-memory DB, a mocking helper such as `mocktail` | Unit, widget, DB tests |
 
@@ -81,6 +85,9 @@ A scan runs entirely on the phone. ARCore provides camera pose, tracked feature 
 - **OSM tile policy:** set a descriptive `userAgentPackageName`, cache tiles, and do not bulk-prefetch. The default OSM tile server is for light use only.
 
 ## 6. Canonical Commands
+
+Asset regeneration (only when source images change): `python tool/asset_pipeline/build_assets.py`, then `dart run flutter_native_splash:create` and `dart run flutter_launcher_icons`.
+
 All commands run from `mobile/`.
 
 | Task | Command |

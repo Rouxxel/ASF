@@ -54,43 +54,60 @@ mobile/
     main.dart                    # runApp(ProviderScope(child: AsfApp()))
     app.dart                     # MaterialApp.router + theme
     core/
-      theme/                     # tokens, ThemeData, glass/gel widgets (Obsidian Aero)
+      theme/                     # Obsidian Aero design system (see AESTHETIC.md)
+        tokens.dart              # palette, extended tokens, gradients, shadows, durations
+        asf_theme.dart           # ThemeData
+        motion.dart              # motion budget: reduced motion, app lifecycle, test switch
+        widgets/                 # glass panel, gel button, LED readout, and the Aero components:
+                                 #   aero_background, aero_top_bar, aero_orb_button (+ dock),
+                                 #   aero_lcd_display, aero_slider, aero_toggle, aero_capacity_bar,
+                                 #   aero_hardware_key, aero_rotary_knob, aero_spectrum_visualizer
       router/                    # go_router configuration
       db/                        # drift database, tables, DAOs, migrations
       services/                  # permissions, battery, clock, file paths
       utils/                     # shared helpers
     features/
-      sensing/                   # mic dB stream, rolling Leq, GPS stream, pairing
-        data/ domain/ presentation/
-      walk/                      # walk sessions: start/stop, logging, summary
+      sensing/                   # mic dB stream, rolling Leq, GPS stream, pairing,
+        data/ domain/ presentation/  # calibration offset, PCM frames + FFT band levels
+      walk/                      # walk sessions: start/pause/resume/stop, logging, car-radio deck
+      splash/                    # in-app intro shown before the router's first screen
       map/                       # flutter_map screen, heatmap layer, tile cache, filters UI
       spots/                     # quick pin, tags, photo, detail card, filtering logic
       scan3d/                    # scan screen, capability check, ARCore channel client
       viewer/                    # .glb viewer + waypoint overlay
       storage/                   # storage manager, usage, deletion
-      settings/                  # thresholds (storage cap, dB range), about
+      settings/                  # storage cap, mic calibration offset, visualizer mode, about
   android/app/src/main/kotlin/com/rouxxel/asf/
     MainActivity.kt
     ar/                          # ARCore session, point cloud accumulation, GLB writer, channels
-  assets/                        # fonts (Inter, JetBrains Mono), original icons
+  assets/
+    fonts/                       # Inter, JetBrains Mono (OFL)
+    images/                      # processed brand mark, backgrounds, orb bases (see ASSETS.md)
+    viewer/                      # bundled three.js viewer page
+  tool/
+    asset_pipeline/              # script that regenerates assets/images from documentation/design
   test/                          # mirrors lib/ structure
+documentation/
+  design/                        # source images (AI-generated, see ASSETS.md); not bundled
 ```
 
 ## 4. Modules & Responsibilities
 
 | Module | Responsibility | Depends on |
 | :--- | :--- | :--- |
-| `core/theme` | Palette, typography, glass panels, gel buttons, LED widgets | Flutter only |
+| `core/theme` | Obsidian Aero design system: tokens, motion budget, all shared visual components (no feature imports) | Flutter only |
 | `core/db` | drift schema, DAOs, migrations, in-memory test DB | drift |
 | `core/router` | Route table and guards (permissions onboarding) | go_router |
 | `core/services` | Permission requests, battery level, file paths | plugins |
-| `sensing` | dB sampling, rolling-window Leq/min/max, GPS stream, accuracy gating, reading pairing | core/services |
-| `walk` | Session lifecycle, periodic reading persistence, distance and avg dB | sensing, core/db |
+| `sensing` | dB sampling with calibration offset, rolling-window Leq/min/max, PCM frames and FFT band levels, GPS stream, accuracy gating, reading pairing | core/services, settings data |
+| `walk` | Session lifecycle (start, pause, resume, stop), periodic reading persistence, distance and avg dB, car-radio deck UI | sensing, core/db |
+| `splash` | In-app intro animation before the first route | core/theme |
 | `map` | Tiles, heatmap layer, filters (max dB, time window, tag), spot markers | core/db, spots |
 | `spots` | Create/edit/delete spots, tags, photos, detail card | core/db, sensing |
 | `scan3d` | Capability check, timed scan session, channel client, waypoint capture | sensing, core/db |
 | `viewer` | Load `.glb`, show waypoints | scan3d data, core/db |
-| `storage` | Disk usage per scan, delete, threshold warning | core/db, core/services |
+| `storage` | Disk usage (scans, photos, walk data, tile cache), delete, threshold warning | core/db, core/services |
+| `settings` | Storage threshold, mic calibration offset, visualizer mode, about | shared_preferences |
 
 Feature modules do not import each other's `presentation/`. Cross-feature use goes through repositories or domain models.
 
@@ -98,7 +115,7 @@ Feature modules do not import each other's `presentation/`. Cross-feature use go
 
 ```mermaid
 flowchart TD
-    Start(["Launch"]) --> Perm{"Permissions granted?"}
+    Start(["Launch"]) --> Splash["Native splash + in-app intro"] --> Perm{"Permissions granted?"}
     Perm -->|no| Onb["Permission onboarding"] --> Home
     Perm -->|yes| Home["Map (home)"]
     Home --> Walk["Walk session screen"]
@@ -226,12 +243,32 @@ flowchart LR
     Q --> PINS["Spot markers"]
 ```
 
+### 7.4 Walk deck: calibration, pause and visualizer
+```mermaid
+flowchart LR
+    MIC["Microphone"] --> PCM["PCM frames (memory only)"]
+    PCM --> DB["dB per frame + calibration offset"]
+    DB --> WIN["Rolling window Leq/min/max"]
+    WIN --> LOG["Walk logging (skipped while PAUSED)"]
+    WIN --> HIST["Level history (last 24 values)"]
+    PCM --> FFT["FFT -> 24 log-spaced band levels"]
+    MODE{"Visualizer mode (Settings)"} --> VIS["LED visualizer painter"]
+    HIST --> MODE
+    FFT --> MODE
+    KNOB["Rotary knob"] --> CAL["Calibration offset (Settings)"] --> DB
+```
+- **Calibration:** the offset (-10 to +10 dB, step 0.5, default 0) is added to every dB value before windowing, so live readings, saved walk readings, pins and scans all include it. Changing it affects new readings only.
+- **Pause:** `PAUSE` keeps the session open and the sensors running for the live display, but saves no readings and stops the elapsed timer; `RESUME` continues the same session. Distance is computed from saved readings only.
+- **Spectrum:** PCM frames exist only in memory and are discarded after each FFT. Band levels are relative (display only) and are never stored.
+
 ## 8. Cross-Cutting Concerns
-- **Theme:** all colors, gradients, blur and glow values come from `core/theme` tokens mapped from AESTHETIC.md. No hard-coded colors in feature code. Text must keep a 7:1 contrast ratio on its background.
+- **Theme:** all colors, gradients, blur and glow values come from `core/theme` tokens mapped from AESTHETIC.md. No hard-coded colors in feature code. Text must keep a 7:1 contrast ratio on its background. Every screen uses `AeroTopBar` instead of `AppBar`, and either the map or `AeroBackground` as its backdrop.
+- **Motion:** continuous animations go through `core/theme/motion.dart`, which disables them under reduced motion, in the background, and in tests.
+- **Orientation:** portrait and landscape are supported on every screen.
 - **Permissions:** requested just in time with a rationale screen. Denial degrades features and never crashes.
 - **Errors:** repositories return typed results. Sensor and channel failures surface as UI states.
 - **Battery / thermal:** sensing pauses below 15% battery. Scans auto-finalize at 60 s.
-- **Privacy:** only numeric dB metrics persist. No audio buffer outlives the rolling window.
+- **Privacy:** only numeric dB metrics persist. No audio buffer outlives the rolling window or the current FFT frame.
 - **Performance:** the heatmap is drawn with a single painter from aggregated cells, not one widget per reading.
 
 ## 9. Shared / High-Contention Files
@@ -253,6 +290,7 @@ flowchart LR
     M1 --> M3["M3 ARCore 3D bubble (spike first)"]
     M2 --> M4["M4 3D viewer + polish"]
     M3 --> M4
+    M4 --> M5["M5 Obsidian Aero UI overhaul"]
 ```
 
 M0 is added so project-wide changes (package rename, dependencies, theme tokens, router, database skeleton) land once and early, because they touch the shared files above.
