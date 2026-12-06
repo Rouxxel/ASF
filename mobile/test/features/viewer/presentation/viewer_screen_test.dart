@@ -4,6 +4,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mobile/core/services/app_paths.dart';
+import 'package:mobile/core/theme/asf_theme.dart';
+import 'package:mobile/core/theme/motion.dart';
+import 'package:mobile/core/theme/widgets/aero_background.dart';
+import 'package:mobile/core/theme/widgets/aero_toggle.dart';
+import 'package:mobile/core/theme/widgets/aero_top_bar.dart';
+import 'package:mobile/core/theme/widgets/glass_panel.dart';
 import 'package:mobile/features/spots/data/spot_providers.dart';
 import 'package:mobile/features/scan3d/data/waypoint_repository.dart';
 import 'package:mobile/features/spots/domain/spot.dart';
@@ -15,6 +21,14 @@ import 'package:mobile/features/viewer/presentation/viewer_screen.dart';
 // this project, so it matches the scans the app records.
 final _fixture = File('test/fixtures/sample.glb');
 
+const _portrait = Size(320, 640);
+const _landscape = Size(640, 320);
+
+final _waypoints = [
+  const Waypoint(spotId: 1, x: 0, y: 0, z: 0, dbValue: 40, offsetMs: 0),
+  const Waypoint(spotId: 1, x: 1, y: 0, z: 0, dbValue: 90, offsetMs: 1),
+];
+
 Spot _spot({String? glbPath}) => Spot(
   id: 1,
   title: 'Spot',
@@ -24,6 +38,12 @@ Spot _spot({String? glbPath}) => Spot(
   createdAt: DateTime(2026),
 );
 
+void _setSurface(WidgetTester tester, Size size) {
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+}
+
 Future<void> _pump(
   WidgetTester tester, {
   required String spotId,
@@ -31,26 +51,75 @@ Future<void> _pump(
   required Directory root,
   List<String>? shown,
   List<Waypoint> waypoints = const [],
-  Directory? cache,
+  double textScale = 1,
 }) async {
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
+        aeroMotionEnabledProvider.overrideWithValue(false),
         appPathsProvider.overrideWith((ref) => AppPaths(root.path)),
         spotByIdProvider.overrideWith((ref, id) => spot),
         spotWaypointsProvider.overrideWith((ref, id) async => waypoints),
         viewerCacheDirProvider.overrideWith(
-          (ref) async => cache ?? Directory('${root.path}/cache'),
+          (ref) async => Directory('${root.path}/cache'),
         ),
         glbViewerBuilderProvider.overrideWithValue((context, path) {
           shown?.add(path);
           return const Text('fake viewer');
         }),
       ],
-      child: MaterialApp(home: ViewerScreen(spotId: spotId)),
+      child: MaterialApp(
+        theme: asfTheme(),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context)
+              .copyWith(textScaler: TextScaler.linear(textScale)),
+          child: child!,
+        ),
+        home: ViewerScreen(spotId: spotId),
+      ),
     ),
   );
   await tester.pumpAndSettle();
+}
+
+void _writeScan(Directory root) {
+  File('${root.path}/scans/1.glb')
+    ..createSync(recursive: true)
+    ..writeAsBytesSync(_fixture.readAsBytesSync());
+}
+
+/// Pumps the viewer for a spot with a scan and waypoints, then waits until
+/// the display model (real file IO) has been written and shown.
+///
+/// Polls instead of sleeping a fixed time, so a slow disk cannot make the
+/// test see the loading state or the original file.
+Future<List<String>> _pumpWithScan(
+  WidgetTester tester,
+  Directory root, {
+  double textScale = 1,
+}) async {
+  _writeScan(root);
+  final shown = <String>[];
+  await _pump(
+    tester,
+    spotId: '1',
+    spot: _spot(glbPath: 'scans/1.glb'),
+    root: root,
+    shown: shown,
+    waypoints: _waypoints,
+    textScale: textScale,
+  );
+  final cache = '${root.path}/cache';
+  bool ready() => shown.isNotEmpty && shown.last.startsWith(cache);
+  for (var i = 0; i < 400 && !ready(); i++) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 25)),
+    );
+    await tester.pump();
+  }
+  expect(ready(), isTrue, reason: 'display model was not shown');
+  await tester.pumpAndSettle();
+  return shown;
 }
 
 void main() {
@@ -73,6 +142,13 @@ void main() {
     );
     expect(find.text('Scan file not found'), findsOneWidget);
     expect(find.text('fake viewer'), findsNothing);
+    expect(
+      find.ancestor(
+        of: find.text('Scan file not found'),
+        matching: find.byType(GlassPanel),
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('missing spot shows the error state', (tester) async {
@@ -93,9 +169,7 @@ void main() {
   testWidgets('existing file builds the viewer with its absolute path', (
     tester,
   ) async {
-    File('${root.path}/scans/1.glb')
-      ..createSync(recursive: true)
-      ..writeAsBytesSync(_fixture.readAsBytesSync());
+    _writeScan(root);
     final shown = <String>[];
     await _pump(
       tester,
@@ -105,53 +179,135 @@ void main() {
       shown: shown,
     );
     expect(find.text('fake viewer'), findsOneWidget);
-    expect(find.widgetWithText(AppBar, '3D viewer'), findsOneWidget);
+    expect(find.byType(AppBar), findsNothing);
+    expect(find.byType(AeroTopBar), findsOneWidget);
+    expect(find.byType(AeroBackground), findsOneWidget);
+    expect(find.text('3D VIEWER'), findsOneWidget);
+    expect(find.byType(AeroToggle), findsNothing);
     expect(shown, [AppPaths(root.path).toAbsolute('scans/1.glb')]);
     expect(File(shown.single).existsSync(), isTrue);
   });
 
-  group('with waypoints', () {
-    final waypoints = [
-      const Waypoint(spotId: 1, x: 0, y: 0, z: 0, dbValue: 40, offsetMs: 0),
-      const Waypoint(spotId: 1, x: 1, y: 0, z: 0, dbValue: 90, offsetMs: 1),
-    ];
+  testWidgets('pushed viewer shows the back key and pops', (tester) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          aeroMotionEnabledProvider.overrideWithValue(false),
+          appPathsProvider.overrideWith((ref) => AppPaths(root.path)),
+          spotByIdProvider.overrideWith((ref, id) => null),
+        ],
+        child: MaterialApp(
+          home: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const ViewerScreen(spotId: '1'),
+                ),
+              ),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(AeroTopBar.backKeyKey), findsOneWidget);
+    await tester.tap(find.byKey(AeroTopBar.backKeyKey));
+    await tester.pumpAndSettle();
+    expect(find.byType(ViewerScreen), findsNothing);
+  });
 
-    Future<List<String>> pumpWithScan(WidgetTester tester) async {
-      File('${root.path}/scans/1.glb')
-        ..createSync(recursive: true)
-        ..writeAsBytesSync(_fixture.readAsBytesSync());
-      final shown = <String>[];
-      await tester.runAsync(() async {
+  group('with waypoints', () {
+    testWidgets('shows the display file, legend and toggle', (tester) async {
+      final shown = await _pumpWithScan(tester, root);
+      final original = AppPaths(root.path).toAbsolute('scans/1.glb');
+      expect(shown.last, isNot(original));
+      expect(shown.last.startsWith('${root.path}/cache'), isTrue);
+      expect(find.text('Show waypoints'), findsOneWidget);
+      expect(find.byType(AeroToggle), findsOneWidget);
+      expect(find.text('< 45 dB'), findsOneWidget);
+      expect(find.text('80+ dB'), findsOneWidget);
+      expect(
+        find.ancestor(
+          of: find.byType(AeroToggle),
+          matching: find.byType(GlassPanel),
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('toggle off uses the original file path', (tester) async {
+      final shown = await _pumpWithScan(tester, root);
+      await tester.tap(find.byType(AeroToggle));
+      await tester.pumpAndSettle();
+      expect(shown.last, AppPaths(root.path).toAbsolute('scans/1.glb'));
+      expect(find.text('< 45 dB'), findsNothing);
+      expect(tester.widget<AeroToggle>(find.byType(AeroToggle)).value, isFalse);
+    });
+
+    testWidgets('portrait puts the legend above the viewer', (tester) async {
+      _setSurface(tester, _portrait);
+      await _pumpWithScan(tester, root);
+      final legend = tester.getRect(find.byType(GlassPanel));
+      final viewer = tester.getRect(find.text('fake viewer'));
+      expect(legend.bottom, lessThanOrEqualTo(viewer.top));
+    });
+
+    testWidgets('landscape puts the legend beside the full-height viewer', (
+      tester,
+    ) async {
+      _setSurface(tester, _landscape);
+      await _pumpWithScan(tester, root);
+      final legend = tester.getRect(find.byType(GlassPanel));
+      final viewer = tester.getRect(find.text('fake viewer'));
+      expect(legend.left, greaterThanOrEqualTo(viewer.right));
+    });
+  });
+
+  group('layout at 1.3x text scale', () {
+    for (final (name, size) in [
+      ('portrait 320x640', _portrait),
+      ('landscape 640x320', _landscape),
+    ]) {
+      testWidgets('$name viewer with waypoints has no overflow', (
+        tester,
+      ) async {
+        _setSurface(tester, size);
+        await _pumpWithScan(tester, root, textScale: 1.3);
+        expect(tester.takeException(), isNull);
+        expect(find.text('fake viewer'), findsOneWidget);
+        expect(find.text('80+ dB'), findsOneWidget);
+      });
+
+      testWidgets('$name viewer without waypoints has no overflow', (
+        tester,
+      ) async {
+        _setSurface(tester, size);
+        _writeScan(root);
         await _pump(
           tester,
           spotId: '1',
           spot: _spot(glbPath: 'scans/1.glb'),
           root: root,
-          shown: shown,
-          waypoints: waypoints,
+          textScale: 1.3,
         );
-        await Future<void>.delayed(const Duration(milliseconds: 300));
+        expect(tester.takeException(), isNull);
+        expect(find.text('fake viewer'), findsOneWidget);
       });
-      await tester.pumpAndSettle();
-      return shown;
+
+      testWidgets('$name error state has no overflow', (tester) async {
+        _setSurface(tester, size);
+        await _pump(
+          tester,
+          spotId: '1',
+          spot: _spot(),
+          root: root,
+          textScale: 1.3,
+        );
+        expect(tester.takeException(), isNull);
+        expect(find.text('This spot has no 3D scan.'), findsOneWidget);
+      });
     }
-
-    testWidgets('shows the display file, legend and toggle', (tester) async {
-      final shown = await pumpWithScan(tester);
-      final original = AppPaths(root.path).toAbsolute('scans/1.glb');
-      expect(shown.last, isNot(original));
-      expect(shown.last.startsWith('${root.path}/cache'), isTrue);
-      expect(find.text('Show waypoints'), findsOneWidget);
-      expect(find.text('< 45 dB'), findsOneWidget);
-      expect(find.text('80+ dB'), findsOneWidget);
-    });
-
-    testWidgets('toggle off uses the original file path', (tester) async {
-      final shown = await pumpWithScan(tester);
-      await tester.tap(find.byType(Switch));
-      await tester.pumpAndSettle();
-      expect(shown.last, AppPaths(root.path).toAbsolute('scans/1.glb'));
-      expect(find.text('< 45 dB'), findsNothing);
-    });
   });
 }

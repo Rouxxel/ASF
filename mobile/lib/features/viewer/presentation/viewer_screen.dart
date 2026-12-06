@@ -9,7 +9,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../../../core/services/app_paths.dart';
+import '../../../core/theme/asf_theme.dart';
 import '../../../core/theme/tokens.dart';
+import '../../../core/theme/widgets/aero_background.dart';
+import '../../../core/theme/widgets/aero_toggle.dart';
+import '../../../core/theme/widgets/aero_top_bar.dart';
+import '../../../core/theme/widgets/glass_panel.dart';
 import '../../map/domain/db_color_scale.dart';
 import '../../spots/data/spot_providers.dart';
 import '../data/viewer_model_provider.dart';
@@ -27,6 +32,9 @@ final glbViewerBuilderProvider = Provider<GlbViewerBuilder>(
       (context, path) => WebGlbViewer(key: ValueKey(path), path: path),
 );
 
+/// Header title of the viewer screen (shown uppercase by [AeroTopBar]).
+const String _title = '3D viewer';
+
 /// Shows the 3D scan of one spot.
 class ViewerScreen extends ConsumerWidget {
   const ViewerScreen({super.key, required this.spotId});
@@ -43,10 +51,7 @@ class ViewerScreen extends ConsumerWidget {
       return const _Message('Could not load this scan.');
     }
     if (!spot.hasValue || !paths.hasValue) {
-      return Scaffold(
-        appBar: AppBar(title: const Text('3D viewer')),
-        body: const Center(child: Text('Loading scan...')),
-      );
+      return const _Message('Loading scan...', loading: true);
     }
     final data = spot.requireValue;
     if (data == null) return const _Message('Spot not found');
@@ -70,6 +75,9 @@ class _FileViewer extends ConsumerStatefulWidget {
 class _FileViewerState extends ConsumerState<_FileViewer> {
   bool _showWaypoints = true;
 
+  /// Width of the side panel in landscape.
+  static const double _sidePanelWidth = 220;
+
   @override
   Widget build(BuildContext context) {
     final path = widget.path;
@@ -90,22 +98,169 @@ class _FileViewerState extends ConsumerState<_FileViewer> {
         shownPath = display.requireValue;
       }
     }
+    final frame = _ViewerFrame(
+      child: preparing
+          ? const Center(child: _StatusPanel('Loading scan...', loading: true))
+          : ref.watch(glbViewerBuilderProvider)(context, shownPath),
+    );
+    final controls = hasWaypoints
+        ? _ControlsPanel(
+            showWaypoints: _showWaypoints,
+            onChanged: (v) => setState(() => _showWaypoints = v),
+          )
+        : null;
+    return _ViewerScaffold(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final landscape = constraints.maxWidth > constraints.maxHeight;
+          if (controls == null) return frame;
+          if (landscape) {
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(child: frame),
+                const SizedBox(width: 12),
+                SizedBox(
+                  width: _sidePanelWidth,
+                  child: SingleChildScrollView(child: controls),
+                ),
+              ],
+            );
+          }
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: constraints.maxHeight / 2,
+                ),
+                child: SingleChildScrollView(child: controls),
+              ),
+              const SizedBox(height: 12),
+              Expanded(child: frame),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// Header bar over the orientation-aware backdrop, with [child] inset from
+/// the screen edges.
+class _ViewerScaffold extends StatelessWidget {
+  const _ViewerScaffold({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('3D viewer')),
-      body: Column(
-        children: [
-          if (hasWaypoints)
-            SwitchListTile(
-              title: const Text('Show waypoints'),
-              value: _showWaypoints,
-              onChanged: (v) => setState(() => _showWaypoints = v),
-            ),
-          if (hasWaypoints && _showWaypoints) const _DbLegend(),
-          Expanded(
-            child: preparing
-                ? const Center(child: Text('Loading scan...'))
-                : ref.watch(glbViewerBuilderProvider)(context, shownPath),
+      backgroundColor: AsfColors.obsidianVoid,
+      appBar: const AeroTopBar(title: _title),
+      body: AeroBackground(
+        child: SafeArea(
+          top: false,
+          child: Padding(padding: const EdgeInsets.all(12), child: child),
+        ),
+      ),
+    );
+  }
+}
+
+/// Chrome-bezeled recessed frame around the viewer: a liquid-chrome bezel,
+/// an obsidian well and a painted inner shadow along the top edge.
+class _ViewerFrame extends StatelessWidget {
+  const _ViewerFrame({required this.child});
+
+  final Widget child;
+
+  static const double _bezel = 6;
+  static const double _outerRadius = 20;
+  static const double _innerRadius = _outerRadius - _bezel;
+  static const double _innerShadowHeight = 14;
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: const BorderRadius.all(Radius.circular(_outerRadius)),
+        gradient: AsfGradients.liquidChrome,
+        border: Border.all(color: AsfColors.specularRim),
+        boxShadow: AsfShadows.depth,
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(_bezel),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            borderRadius: const BorderRadius.all(Radius.circular(_innerRadius)),
+            border: Border.all(color: AsfColors.chromeDark, width: 2),
           ),
+          child: ClipRRect(
+            borderRadius: const BorderRadius.all(
+              Radius.circular(_innerRadius - 2),
+            ),
+            child: ColoredBox(
+              color: AsfColors.obsidianVoid,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  child,
+                  // Flutter has no inset shadow: paint the recess edge.
+                  IgnorePointer(
+                    child: Align(
+                      alignment: Alignment.topCenter,
+                      child: SizedBox(
+                        height: _innerShadowHeight,
+                        width: double.infinity,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [
+                                AsfColors.scrim,
+                                AsfColors.scrim.withValues(alpha: 0),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Glass panel with the waypoint toggle and, while waypoints are shown, the
+/// noise band legend.
+class _ControlsPanel extends StatelessWidget {
+  const _ControlsPanel({required this.showWaypoints, required this.onChanged});
+
+  final bool showWaypoints;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return GlassPanel(
+      padding: const EdgeInsets.all(12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          AeroToggle(
+            value: showWaypoints,
+            onChanged: onChanged,
+            label: 'Show waypoints',
+            icon: Icons.place,
+          ),
+          if (showWaypoints) ...[const SizedBox(height: 10), const _DbLegend()],
         ],
       ),
     );
@@ -115,6 +270,8 @@ class _FileViewerState extends ConsumerState<_FileViewer> {
 /// Legend of the four noise bands used by the waypoint markers.
 class _DbLegend extends StatelessWidget {
   const _DbLegend();
+
+  static const double _ledSize = 10;
 
   static String _label(DbBand band) => switch (band) {
     DbBand.green => '< ${DbColorScale.yellowFrom.round()} dB',
@@ -129,44 +286,99 @@ class _DbLegend extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      child: Wrap(
-        spacing: 16,
-        runSpacing: 4,
-        children: [
-          for (final band in DbBand.values)
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: 12,
-                  height: 12,
-                  decoration: BoxDecoration(
-                    color: DbColorScale.colorForBand(band),
-                    shape: BoxShape.circle,
-                  ),
+    final style = Theme.of(context).textTheme.bodySmall?.copyWith(
+      color: AsfColors.textPrimary,
+      fontFamily: asfMonoFamily,
+      shadows: AsfShadows.text,
+    );
+    return Wrap(
+      spacing: 14,
+      runSpacing: 6,
+      children: [
+        for (final band in DbBand.values)
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: _ledSize,
+                height: _ledSize,
+                decoration: BoxDecoration(
+                  color: DbColorScale.colorForBand(band),
+                  shape: BoxShape.circle,
+                  border: Border.all(color: AsfColors.specularRim),
+                  boxShadow: [
+                    BoxShadow(
+                      color: DbColorScale.colorForBand(band)
+                          .withValues(alpha: 0.6),
+                      blurRadius: 6,
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 6),
-                Text(_label(band)),
-              ],
+              ),
+              const SizedBox(width: 6),
+              Text(_label(band), maxLines: 1, softWrap: false, style: style),
+            ],
+          ),
+      ],
+    );
+  }
+}
+
+/// Text with a static icon (an hourglass while [loading]) in a smoked glass panel; used for
+/// loading and error states.
+class _StatusPanel extends StatelessWidget {
+  const _StatusPanel(this.text, {this.loading = false});
+
+  final String text;
+  final bool loading;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.all(12),
+      child: GlassPanel(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              loading ? Icons.hourglass_empty : Icons.view_in_ar,
+              size: 20,
+              color: AsfColors.crimsonPulse,
             ),
-        ],
+            const SizedBox(width: 12),
+            Flexible(
+              child: Text(
+                text,
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                  color: AsfColors.textPrimary,
+                  shadows: AsfShadows.text,
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
 }
 
+/// Full screen with a single [_StatusPanel] (errors and initial loading).
 class _Message extends StatelessWidget {
-  const _Message(this.text);
+  const _Message(this.text, {this.loading = false});
 
   final String text;
+  final bool loading;
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('3D viewer')),
-      body: Center(child: Text(text)),
+    return _ViewerScaffold(
+      child: Center(
+        child: SingleChildScrollView(
+          child: _StatusPanel(text, loading: loading),
+        ),
+      ),
     );
   }
 }
@@ -234,7 +446,9 @@ class _WebGlbViewerState extends State<WebGlbViewer> {
   @override
   Widget build(BuildContext context) {
     final error = _error;
-    if (error != null) return Center(child: Text(error));
+    if (error != null) {
+      return Center(child: SingleChildScrollView(child: _StatusPanel(error)));
+    }
     return WebViewWidget(
       controller: _controller,
       gestureRecognizers: {
