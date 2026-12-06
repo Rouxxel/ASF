@@ -11,6 +11,8 @@ class LocationFix {
     required this.longitude,
     required this.accuracyMeters,
     required this.timestamp,
+    this.speedMps,
+    this.speedAccuracyMps,
   });
 
   final double latitude;
@@ -19,6 +21,18 @@ class LocationFix {
   /// Estimated horizontal accuracy radius in meters.
   final double accuracyMeters;
   final DateTime timestamp;
+
+  /// Ground speed in m/s measured by the receiver (Doppler), or null when the
+  /// device does not report one.
+  final double? speedMps;
+
+  /// Estimated accuracy of [speedMps] in m/s, or null when not reported.
+  final double? speedAccuracyMps;
+
+  /// [speedMps] when it comes with a reported accuracy, otherwise null.
+  /// Speeds without an accuracy are often placeholders (0 on Android).
+  double? get dopplerSpeedMps =>
+      speedMps != null && speedAccuracyMps != null ? speedMps : null;
 }
 
 /// Source of position data. Implemented by `geolocator` on device and by
@@ -64,6 +78,10 @@ class GeolocatorLocationSource implements LocationSource {
     longitude: p.longitude,
     accuracyMeters: p.accuracy,
     timestamp: p.timestamp,
+    speedMps: p.speed.isFinite && p.speed >= 0 ? p.speed : null,
+    speedAccuracyMps: p.speedAccuracy.isFinite && p.speedAccuracy > 0
+        ? p.speedAccuracy
+        : null,
   );
 
   @override
