@@ -72,10 +72,12 @@ dev_dependencies:
 # Native splash (AESTHETIC.md 7.F): dart run flutter_native_splash:create.
 flutter_native_splash:
   color: "#070709"
-  image: assets/images/asf_init_icon.png
+  image: assets/images/asf_mark.png
   android_12:
     color: "#070709"
-    image: assets/images/asf_init_icon.png
+    # Android 12+ masks the icon to a circle of 2/3 the side: padded copy
+    # of asf_mark.png written by tool/asset_pipeline/build_assets.py.
+    image: assets/splash/asf_mark_android12.png
     icon_background_color: "#070709"
   android: true
   ios: false
