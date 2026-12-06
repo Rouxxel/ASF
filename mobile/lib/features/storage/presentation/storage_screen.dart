@@ -53,7 +53,8 @@ Future<void> deleteScan(WidgetRef ref, int spotId) async {
   );
 }
 
-/// Shows storage used by scans and photos against the user's threshold and
+/// Shows storage used by scans, photos, walk data and the map tile cache
+/// against the user's threshold and
 /// lets the user delete individual scans.
 class StorageScreen extends ConsumerWidget {
   const StorageScreen({super.key});
@@ -70,6 +71,58 @@ class StorageScreen extends ConsumerWidget {
         loading: () => const Center(child: Text('Measuring storage...')),
         error: (e, _) => Center(child: Text('Could not read storage: $e')),
         data: (data) => _Body(usage: data, threshold: threshold),
+      ),
+    );
+  }
+}
+
+String _plural(int count, String noun) =>
+    '$count ${count == 1 ? noun : '${noun}s'}';
+
+/// One labelled size line of the storage breakdown.
+class _BreakdownRow extends StatelessWidget {
+  const _BreakdownRow({
+    super.key,
+    required this.label,
+    required this.bytes,
+    this.detail,
+    this.emphasize = false,
+  });
+
+  final String label;
+  final int bytes;
+  final String? detail;
+  final bool emphasize;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = TextStyle(
+      color: emphasize ? null : AsfColors.silver,
+      fontWeight: emphasize ? FontWeight.w600 : null,
+    );
+    final extra = detail;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label, style: style),
+                if (extra != null)
+                  Text(
+                    extra,
+                    style: Theme.of(context).textTheme.bodySmall
+                        ?.copyWith(color: AsfColors.silver),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 12),
+          Text(formatBytes(bytes), style: style),
+        ],
       ),
     );
   }
@@ -112,11 +165,36 @@ class _Body extends ConsumerWidget {
                   backgroundColor: AsfColors.chrome,
                 ),
               ),
-              const SizedBox(height: 8),
-              Text(
-                'Scans ${formatBytes(usage.glbBytes)} · '
-                'Photos ${formatBytes(usage.photoBytes)}',
-                style: const TextStyle(color: AsfColors.silver),
+              const SizedBox(height: 12),
+              _BreakdownRow(
+                key: const Key('storage_scans'),
+                label: '3D scans',
+                bytes: usage.glbBytes,
+              ),
+              _BreakdownRow(
+                key: const Key('storage_photos'),
+                label: 'Photos',
+                bytes: usage.photoBytes,
+              ),
+              _BreakdownRow(
+                key: const Key('storage_walk_data'),
+                label: 'Walk data (sound levels and GPS)',
+                detail:
+                    '${_plural(usage.walkCount, 'walk')} Â· '
+                    '${_plural(usage.readingCount, 'reading')}',
+                bytes: usage.walkDataBytes,
+              ),
+              _BreakdownRow(
+                key: const Key('storage_tile_cache'),
+                label: 'Map tile cache',
+                bytes: usage.tileCacheBytes,
+              ),
+              const Divider(color: AsfColors.chrome),
+              _BreakdownRow(
+                key: const Key('storage_breakdown_total'),
+                label: 'Total',
+                bytes: usage.totalBytes,
+                emphasize: true,
               ),
               if (exceeded) ...[
                 const SizedBox(height: 12),
