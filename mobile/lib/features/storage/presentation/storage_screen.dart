@@ -406,8 +406,8 @@ class _DeleteScanDialog extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Dialog(
-      backgroundColor: Colors.transparent,
-      surfaceTintColor: Colors.transparent,
+      backgroundColor: AsfColors.black.withValues(alpha: 0),
+      surfaceTintColor: AsfColors.black.withValues(alpha: 0),
       elevation: 0,
       insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
       child: ConstrainedBox(
