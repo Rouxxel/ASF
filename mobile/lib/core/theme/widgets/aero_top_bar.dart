@@ -52,7 +52,9 @@ class AeroTopBar extends StatelessWidget implements PreferredSizeWidget {
   static const double maxStatusWidth = 132;
 
   static const double _rim = 1;
-  static const double _keySize = 40;
+
+  /// Edge of the square badge and back key; leaves 9.5 dp above and below.
+  static const double _keySize = 44;
 
   @override
   Size get preferredSize => const Size.fromHeight(height);
@@ -80,7 +82,12 @@ class AeroTopBar extends StatelessWidget implements PreferredSizeWidget {
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 12),
                 child: NavigationToolbar(
-                  leading: canPop ? const _BackKey() : const _BrandBadge(),
+                  // The leading slot is forced to the full toolbar height;
+                  // centering keeps the badge and back key square.
+                  leading: Center(
+                    widthFactor: 1,
+                    child: canPop ? const _BackKey() : const _BrandBadge(),
+                  ),
                   middle: Semantics(
                     header: true,
                     child: _EmbossedTitle(title.toUpperCase()),
@@ -230,28 +237,29 @@ class _EmbossedTitle extends StatelessWidget {
   }
 }
 
-/// Circular chrome-bezeled brand badge.
+/// Brand badge: the transparent ASF mark inside a thin circular chrome ring.
 class _BrandBadge extends StatelessWidget {
   const _BrandBadge();
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    return const SizedBox.square(
       key: AeroTopBar.badgeKey,
-      width: AeroTopBar._keySize,
-      height: AeroTopBar._keySize,
-      padding: const EdgeInsets.all(2),
-      decoration: const BoxDecoration(
-        shape: BoxShape.circle,
-        gradient: AsfGradients.liquidChrome,
-        border: Border.fromBorderSide(BorderSide(color: AsfColors.specularRim)),
-        boxShadow: AsfShadows.depth,
-      ),
-      child: const ClipOval(
-        child: Image(
-          image: AssetImage(AeroTopBar.badgeAsset),
-          fit: BoxFit.cover,
-          semanticLabel: 'ASF',
+      dimension: AeroTopBar._keySize,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          border: Border.fromBorderSide(
+            BorderSide(color: AsfColors.specularRim, width: 1.5),
+          ),
+        ),
+        child: Padding(
+          padding: EdgeInsets.all(3),
+          child: Image(
+            image: AssetImage(AeroTopBar.badgeAsset),
+            fit: BoxFit.contain,
+            semanticLabel: 'ASF',
+          ),
         ),
       ),
     );
