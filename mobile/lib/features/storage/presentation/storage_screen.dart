@@ -8,6 +8,7 @@ import '../../../core/theme/asf_theme.dart';
 import '../../../core/theme/tokens.dart';
 import '../../../core/theme/widgets/aero_background.dart';
 import '../../../core/theme/widgets/aero_capacity_bar.dart';
+import '../../../core/theme/widgets/aero_faceplate.dart';
 import '../../../core/theme/widgets/aero_hardware_key.dart';
 import '../../../core/theme/widgets/aero_lcd_display.dart';
 import '../../../core/theme/widgets/aero_top_bar.dart';
@@ -15,6 +16,8 @@ import '../../../core/theme/widgets/glass_panel.dart';
 import '../../settings/data/settings_repository.dart';
 import '../../spots/data/spot_providers.dart';
 import '../../spots/domain/spot.dart';
+import '../../walk/presentation/walk_controller.dart';
+import '../data/storage_actions.dart';
 import '../data/storage_usage.dart';
 
 /// Formats [bytes] as a short human-readable size (e.g. `12.4 MB`).
@@ -60,11 +63,13 @@ Future<void> deleteScan(WidgetRef ref, int spotId) async {
 }
 
 /// Shows storage used by scans, photos, walk data and the map tile cache
-/// against the user's threshold and lets the user delete individual scans.
+/// against the user's threshold and lets the user delete individual scans
+/// or whole categories of data.
 ///
 /// Obsidian Aero layout (AESTHETIC.md 7.E): hardware header bar with a limit
 /// status LED, a glass summary panel with a capacity bar and LCD rows per
-/// category, and a glass list of scans with hardware delete keys.
+/// category, a "DATA" faceplate with bulk delete keys, and a glass list of
+/// scans with hardware delete keys.
 class StorageScreen extends ConsumerWidget {
   const StorageScreen({super.key});
 
@@ -324,6 +329,47 @@ class _Body extends ConsumerWidget {
                 onDelete: () => _confirmDelete(context, ref, scan),
               ),
             ),
+        const SizedBox(height: 20),
+        const Padding(
+          padding: EdgeInsets.only(left: 4, bottom: 8),
+          child: Text('DATA', style: _sectionStyle),
+        ),
+        AeroFaceplate(
+          key: const Key('storage_data_section'),
+          child: Row(
+            children: [
+              Expanded(
+                child: AeroHardwareKey(
+                  key: const Key('storage_delete_walks'),
+                  icon: Icons.directions_walk,
+                  label: 'DELETE WALKS',
+                  onPressed: () =>
+                      _runDataAction(context, ref, _DataAction.walks),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: AeroHardwareKey(
+                  key: const Key('storage_delete_scans'),
+                  icon: Icons.view_in_ar,
+                  label: 'DELETE SCANS',
+                  onPressed: () =>
+                      _runDataAction(context, ref, _DataAction.scans),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: AeroHardwareKey(
+                  key: const Key('storage_delete_all'),
+                  icon: Icons.delete_forever,
+                  label: 'DELETE ALL',
+                  onPressed: () =>
+                      _runDataAction(context, ref, _DataAction.all),
+                ),
+              ),
+            ],
+          ),
+        ),
       ],
     );
   }
@@ -336,10 +382,108 @@ class _Body extends ConsumerWidget {
     final ok = await showDialog<bool>(
       context: context,
       barrierColor: AsfColors.scrim,
-      builder: (ctx) => _DeleteScanDialog(scan: scan),
+      builder: (ctx) => _ConfirmDeleteDialog(
+        title: 'Delete scan?',
+        message:
+            'The 3D scan of "${scan.title}" '
+            '(${formatBytes(scan.glbBytes)}) '
+            'will be removed. The spot is kept.',
+      ),
     );
     if (ok != true) return;
     await deleteScan(ref, scan.spotId);
+  }
+
+  /// Confirms and runs one bulk delete [action], then refreshes the usage.
+  /// Walk data (and therefore "delete all") is refused while a walk runs.
+  Future<void> _runDataAction(
+    BuildContext context,
+    WidgetRef ref,
+    _DataAction action,
+  ) async {
+    // The body may be rebuilt (or replaced while the usage reloads) during
+    // the awaits below, so use the container instead of this widget's ref.
+    final container = ProviderScope.containerOf(context, listen: false);
+    final messenger = ScaffoldMessenger.of(context);
+    void show(String text) {
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(text)));
+    }
+
+    bool walkActive() =>
+        action != _DataAction.scans &&
+        container.read(walkControllerProvider).isActive;
+
+    if (walkActive()) {
+      show(walkActiveMessage);
+      return;
+    }
+    final ok = await showDialog<bool>(
+      context: context,
+      barrierColor: AsfColors.scrim,
+      builder: (ctx) => _ConfirmDeleteDialog(
+        title: action.title,
+        message: action.message(usage),
+      ),
+    );
+    if (ok != true) return;
+    if (walkActive()) {
+      show(walkActiveMessage);
+      return;
+    }
+    try {
+      final actions = await container.read(storageActionsProvider.future);
+      switch (action) {
+        case _DataAction.walks:
+          await actions.deleteWalkData();
+        case _DataAction.scans:
+          await actions.deleteScans();
+        case _DataAction.all:
+          await actions.deleteAllData();
+      }
+      show(action.doneMessage);
+    } on Exception catch (e) {
+      show('Could not delete: $e');
+    } finally {
+      container.invalidate(storageUsageProvider);
+    }
+  }
+}
+
+/// Shown instead of a delete dialog while a walk is recording.
+const String walkActiveMessage = 'Stop the walk before deleting walk data.';
+
+/// Bulk delete actions of the DATA section.
+enum _DataAction {
+  walks('Delete walk data?', 'Walk data deleted'),
+  scans('Delete all 3D scans?', '3D scans deleted'),
+  all('Delete all data?', 'All data deleted');
+
+  const _DataAction(this.title, this.doneMessage);
+
+  final String title;
+  final String doneMessage;
+
+  /// States exactly what will be removed and what is kept.
+  String message(StorageUsage u) {
+    final spots = u.spots.length;
+    return switch (this) {
+      _DataAction.walks =>
+        'All ${_plural(u.walkCount, 'walk')} and '
+            '${_plural(u.readingCount, 'sound reading')} (with their GPS '
+            'positions) will be removed. Spots, photos, 3D scans and the '
+            'map tile cache are kept.',
+      _DataAction.scans =>
+        'All 3D scan files (${formatBytes(u.glbBytes)}) and their scan '
+            'waypoints will be removed. The spots and their photos are kept.',
+      _DataAction.all =>
+        'Everything will be removed: ${_plural(u.walkCount, 'walk')}, '
+            '${_plural(u.readingCount, 'sound reading')}, '
+            '${_plural(spots, 'spot')} with their photos and 3D scans, scan '
+            'waypoints, and the map tile cache '
+            '(${formatBytes(u.totalBytes)} in total). Settings are kept.',
+    };
   }
 }
 
@@ -398,10 +542,13 @@ class _ScanTile extends StatelessWidget {
 }
 
 /// Smoked-glass confirmation dialog; pops `true` to delete, `false` to keep.
-class _DeleteScanDialog extends StatelessWidget {
-  const _DeleteScanDialog({required this.scan});
+class _ConfirmDeleteDialog extends StatelessWidget {
+  const _ConfirmDeleteDialog({required this.title, required this.message});
 
-  final SpotStorageUsage scan;
+  final String title;
+
+  /// States exactly what will be removed.
+  final String message;
 
   @override
   Widget build(BuildContext context) {
@@ -424,7 +571,7 @@ class _DeleteScanDialog extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Delete scan?',
+                        title,
                         style: _labelStyle.copyWith(
                           fontSize: 20,
                           fontWeight: FontWeight.w700,
@@ -432,9 +579,7 @@ class _DeleteScanDialog extends StatelessWidget {
                       ),
                       const SizedBox(height: 10),
                       Text(
-                        'The 3D scan of "${scan.title}" '
-                        '(${formatBytes(scan.glbBytes)}) '
-                        'will be removed. The spot is kept.',
+                        message,
                         style: _labelStyle.copyWith(color: AsfColors.textMuted),
                       ),
                     ],
