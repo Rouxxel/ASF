@@ -2,8 +2,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/tokens.dart';
+import '../../../core/theme/widgets/aero_slider.dart';
+import '../../../core/theme/widgets/aero_toggle.dart';
 import '../../../core/theme/widgets/gel_button.dart';
 import '../../../core/theme/widgets/glass_panel.dart';
+import '../../../core/theme/widgets/led_readout.dart';
 import '../../spots/domain/spot_tag.dart';
 import '../domain/map_filter.dart';
 import 'filter_providers.dart';
@@ -19,6 +22,7 @@ Future<void> showFilterSheet(BuildContext context) {
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
+    showDragHandle: false,
     backgroundColor: AsfColors.black.withValues(alpha: 0),
     builder: (_) => const FilterSheet(),
   );
@@ -31,9 +35,14 @@ String _windowLabel(TimeWindow window) => switch (window) {
   TimeWindow.night => 'Night',
 };
 
-/// Filter controls: max dB slider, time window chips, tag chips and Reset.
+/// Filter controls on a smoked-glass sheet (AESTHETIC.md section 7.E):
+/// a hardware max dB slider, gel toggle pills for time windows and tags,
+/// and a gel Reset button.
 class FilterSheet extends ConsumerWidget {
   const FilterSheet({super.key});
+
+  /// Widest the sheet grows on tablets and in landscape.
+  static const double maxWidth = 560;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -41,81 +50,152 @@ class FilterSheet extends ConsumerWidget {
     final notifier = ref.read(mapFilterProvider.notifier);
     final text = Theme.of(context).textTheme;
     final limit = filter.maxDb;
+    final limitLabel = limit == null ? 'Off' : '${limit.round()} dB';
+
+    final sectionStyle = text.titleSmall?.copyWith(
+      color: AsfColors.textMuted,
+      shadows: AsfShadows.text,
+    );
+
+    Widget sectionLabel(String label) => Text(
+      label,
+      maxLines: 1,
+      softWrap: false,
+      overflow: TextOverflow.ellipsis,
+      style: sectionStyle,
+    );
 
     return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: GlassPanel(
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Filters', style: text.titleLarge),
-                const SizedBox(height: 16),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      child: Align(
+        alignment: Alignment.bottomCenter,
+        heightFactor: 1,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: maxWidth),
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: GlassPanel(
+              padding: EdgeInsets.zero,
+              borderRadius: const BorderRadius.all(Radius.circular(24)),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('Max loudness', style: text.titleSmall),
+                    const _GrabHandle(),
+                    const SizedBox(height: 10),
                     Text(
-                      limit == null ? 'Off' : '${limit.round()} dB',
-                      style: text.labelMedium,
+                      'FILTERS',
+                      maxLines: 1,
+                      softWrap: false,
+                      overflow: TextOverflow.ellipsis,
+                      style: text.titleLarge?.copyWith(
+                        color: AsfColors.textPrimary,
+                        letterSpacing: 2,
+                        fontWeight: FontWeight.w700,
+                        shadows: AsfShadows.text,
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    Row(
+                      children: [
+                        Expanded(child: sectionLabel('Max loudness')),
+                        const SizedBox(width: 12),
+                        LedReadout(
+                          key: const Key('filter-max-db-readout'),
+                          value: limitLabel,
+                          color: limit == null
+                              ? AsfColors.phosphorEmerald
+                              : AsfColors.crimsonPulse,
+                          fontSize: 16,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    AeroSlider(
+                      key: const Key('filter-max-db'),
+                      min: filterMinDb,
+                      max: filterMaxDb,
+                      divisions: (filterMaxDb - filterMinDb).round(),
+                      value: limit ?? filterMaxDb,
+                      label: limitLabel,
+                      semanticFormatterCallback: (value) =>
+                          value >= filterMaxDb ? 'Off' : '${value.round()} dB',
+                      onChanged: (value) => notifier.setMaxDb(
+                        value >= filterMaxDb ? null : value,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    sectionLabel('Time of day'),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final window in TimeWindow.values)
+                          AeroToggle(
+                            key: Key('filter-window-${window.name}'),
+                            label: _windowLabel(window),
+                            value: filter.windows.contains(window),
+                            onChanged: (_) => notifier.toggleWindow(window),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    sectionLabel('Spot tags'),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final tag in SpotTag.presets)
+                          AeroToggle(
+                            key: Key('filter-tag-${tag.label}'),
+                            label: tag.label,
+                            value: filter.tags.contains(tag.label),
+                            onChanged: (_) => notifier.toggleTag(tag.label),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 20),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: GelButton(
+                        key: const Key('filter-reset'),
+                        onPressed: notifier.reset,
+                        child: const Text(
+                          'Reset',
+                          maxLines: 1,
+                          softWrap: false,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
                     ),
                   ],
                 ),
-                Slider(
-                  key: const Key('filter-max-db'),
-                  min: filterMinDb,
-                  max: filterMaxDb,
-                  divisions: (filterMaxDb - filterMinDb).round(),
-                  value: limit ?? filterMaxDb,
-                  onChanged: (value) =>
-                      notifier.setMaxDb(value >= filterMaxDb ? null : value),
-                ),
-                const SizedBox(height: 8),
-                Text('Time of day', style: text.titleSmall),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    for (final window in TimeWindow.values)
-                      FilterChip(
-                        key: Key('filter-window-${window.name}'),
-                        label: Text(_windowLabel(window)),
-                        selected: filter.windows.contains(window),
-                        onSelected: (_) => notifier.toggleWindow(window),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                Text('Spot tags', style: text.titleSmall),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    for (final tag in SpotTag.presets)
-                      FilterChip(
-                        key: Key('filter-tag-${tag.label}'),
-                        label: Text(tag.label),
-                        selected: filter.tags.contains(tag.label),
-                        onSelected: (_) => notifier.toggleTag(tag.label),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 20),
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: GelButton(
-                    key: const Key('filter-reset'),
-                    onPressed: notifier.reset,
-                    child: const Text('Reset'),
-                  ),
-                ),
-              ],
+              ),
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Recessed chrome grab bar at the top of the sheet.
+class _GrabHandle extends StatelessWidget {
+  const _GrabHandle();
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Container(
+        width: 40,
+        height: 5,
+        decoration: BoxDecoration(
+          gradient: AsfGradients.recessedChrome,
+          borderRadius: const BorderRadius.all(Radius.circular(999)),
+          border: Border.all(color: AsfColors.chromeLight, width: 0.5),
         ),
       ),
     );
