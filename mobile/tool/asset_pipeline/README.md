@@ -22,8 +22,10 @@ visual check. Do not commit it.
 | `orb_on_<action>.png` | `turned_on_buttons.jpeg` | same as above |
 | `bckgrnd_vertical.webp` | `bckgrnd_vertical.jpeg` | WebP, quality 80 |
 | `bckgrnd_horizontal.webp` | `bckgrnd_horizontal.jpeg` | WebP, quality 80 |
-| `asf_init_icon.png` | `asf_init_icon.jpeg` | 1024 px square PNG for splash and launcher generation |
-| `asf_badge.png` | `asf_init_icon.jpeg` | 256 px, circular alpha, header badge |
+| `asf_init_icon.png` | `asf_init_icon.jpeg` | 1024 px opaque square PNG for launcher icon generation |
+| `asf_mark.png` | `asf_init_icon.jpeg` | 1024 px, background keyed out, trimmed and centered; legacy splash and in-app intro |
+| `asf_badge.png` | `asf_mark.png` | 256 px downscale of the mark, header badge |
+| `../splash/asf_mark_android12.png` | `asf_mark.png` | 1152 px, mark fits a circle of 64% of the side (Android 12+ splash mask); not bundled |
 
 Actions, left to right on each sheet: `filters, walk, pin, scan, storage, settings`.
 
@@ -40,6 +42,23 @@ Actions, left to right on each sheet: `filters, walk, pin, scan, storage, settin
    area is softened with a Gaussian blur blended through the blurred mask.
 3. A feathered circular alpha mask (radius 121 px, 4 px feather) makes the
    background transparent. The icon is kept.
+
+## Brand mark processing
+
+1. The backdrop color is the median of a 24 px border band. Alpha ramps from 0
+   to 1 as the color distance to it (Gaussian sigma 1) goes from 4 to 22.
+2. Only the largest connected component above distance 12 is kept. Enclosed
+   holes are made opaque (dark glass inside the sphere) unless their mean
+   distance is below 6 (backdrop seen between the rings and the sphere).
+3. The shape is opaque 3 px inside its outline and soft in a 3 px band around
+   it, feathered with a sigma 1 blur. Edge colors are un-matted against the
+   backdrop so no dark halo shows on other backgrounds.
+4. The result is trimmed, centered (content 92% of the side) and resized
+   through premultiplied alpha.
+
+`--mark-preview PATH` writes the mark over `#070709` and over the vertical
+background for a visual check. Do not commit it. After regenerating, run
+`dart run flutter_native_splash:create` in `mobile/`.
 
 ## Determinism
 

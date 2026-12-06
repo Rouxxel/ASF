@@ -30,8 +30,9 @@ class SplashIntro extends StatefulWidget {
   /// Key of the intro overlay, present only while the intro plays.
   static const Key overlayKey = Key('splashIntroOverlay');
 
-  /// Brand mark shared with the native splash and launcher icon.
-  static const String brandMarkAsset = 'assets/images/asf_init_icon.png';
+  /// Cut-out brand mark (transparent background) shared with the native
+  /// splash.
+  static const String brandMarkAsset = 'assets/images/asf_mark.png';
 
   @override
   State<SplashIntro> createState() => _SplashIntroState();
