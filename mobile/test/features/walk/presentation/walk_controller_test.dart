@@ -448,28 +448,28 @@ void main() {
       expect(read().status, WalkStatus.idle);
     });
 
-    testWidgets('one tap on Stop shows Start again', (tester) async {
+    testWidgets('one tap on STOP shows START again', (tester) async {
       await tester.pumpWidget(
         UncontrolledProviderScope(
           container: container,
           child: const MaterialApp(home: WalkScreen()),
         ),
       );
-      await tester.tap(find.text('Start'));
+      await tester.tap(find.text('START'));
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 100)),
       );
       await tester.pump();
-      expect(find.text('Stop'), findsOneWidget);
+      expect(find.text('STOP'), findsOneWidget);
 
-      await tester.tap(find.text('Stop'));
+      await tester.tap(find.text('STOP'));
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 100)),
       );
       await tester.pump();
 
-      expect(find.text('Start'), findsOneWidget);
-      expect(find.text('Stop'), findsNothing);
+      expect(find.text('START'), findsOneWidget);
+      expect(find.text('STOP'), findsNothing);
       expect(hanging.cancelRequested, isTrue);
       expect(walks.closes, 1);
     });

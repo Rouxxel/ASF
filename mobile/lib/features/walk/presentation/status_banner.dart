@@ -7,16 +7,19 @@ import 'walk_controller.dart';
 /// Consecutive rejected readings before the weak GPS warning appears.
 const int kWeakGpsRejections = 3;
 
-/// Warning banner for the walk screen: low battery pause or weak GPS signal.
+/// Warning strip for the walk screen: low battery pause or weak GPS signal,
+/// drawn as a slim smoked-glass strip above the deck (AESTHETIC.md 7.D.7).
 /// Renders nothing when neither applies.
 class StatusBanner extends StatelessWidget {
   const StatusBanner({super.key, required this.walk});
 
   final WalkState walk;
 
+  bool get _lowBattery => walk.status == WalkStatus.pausedLowBattery;
+
   /// The message to show, or null when there is nothing to warn about.
   String? get message {
-    if (walk.status == WalkStatus.pausedLowBattery) {
+    if (_lowBattery) {
       return 'Paused: battery below $kLowBatteryPercent%';
     }
     if (walk.consecutiveRejected >= kWeakGpsRejections) {
@@ -29,20 +32,31 @@ class StatusBanner extends StatelessWidget {
   Widget build(BuildContext context) {
     final text = message;
     if (text == null) return const SizedBox.shrink();
+    final color = _lowBattery ? AsfColors.crimsonPulse : AsfColors.amberPeak;
     return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.only(bottom: 12),
       child: GlassPanel(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        borderRadius: const BorderRadius.all(Radius.circular(10)),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         child: Row(
           children: [
-            const Icon(Icons.warning_amber_rounded, color: AsfColors.accent),
-            const SizedBox(width: 12),
+            Icon(
+              _lowBattery ? Icons.battery_alert : Icons.gps_not_fixed,
+              size: 18,
+              color: color,
+              shadows: AsfShadows.vfdGlow(color),
+            ),
+            const SizedBox(width: 10),
             Expanded(
               child: Text(
                 text,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
-                  color: AsfColors.text,
+                  color: AsfColors.textPrimary,
+                  fontSize: 13,
                   fontWeight: FontWeight.w600,
+                  letterSpacing: 0.3,
                   shadows: AsfShadows.text,
                 ),
               ),

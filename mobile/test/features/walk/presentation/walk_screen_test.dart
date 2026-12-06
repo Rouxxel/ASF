@@ -1,12 +1,28 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mobile/core/db/app_database.dart' as db;
 import 'package:mobile/core/theme/asf_theme.dart';
-import 'package:mobile/features/sensing/presentation/live_meter.dart';
+import 'package:mobile/core/theme/motion.dart';
+import 'package:mobile/core/theme/tokens.dart';
+import 'package:mobile/core/theme/widgets/aero_background.dart';
+import 'package:mobile/core/theme/widgets/aero_lcd_display.dart';
+import 'package:mobile/core/theme/widgets/aero_rotary_knob.dart';
+import 'package:mobile/core/theme/widgets/aero_spectrum_visualizer.dart';
+import 'package:mobile/core/theme/widgets/aero_toggle.dart';
+import 'package:mobile/core/theme/widgets/aero_top_bar.dart';
+import 'package:mobile/features/sensing/data/visualizer_providers.dart';
 import 'package:mobile/features/sensing/domain/rolling_db_window.dart';
+import 'package:mobile/features/sensing/presentation/live_meter.dart';
+import 'package:mobile/features/settings/data/settings_repository.dart';
+import 'package:mobile/features/walk/presentation/car_radio_deck.dart';
 import 'package:mobile/features/walk/presentation/walk_controller.dart';
 import 'package:mobile/features/walk/presentation/walk_screen.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+final _spectrumLevels = List<double>.generate(24, (i) => i / 23);
+final _historyLevels = List<double>.filled(24, 0.25);
 
 class FakeWalkController extends WalkController {
   FakeWalkController(this.initial);
@@ -14,6 +30,8 @@ class FakeWalkController extends WalkController {
   final WalkState initial;
   int starts = 0;
   int stops = 0;
+  int pauses = 0;
+  int resumes = 0;
 
   @override
   WalkState build() => initial;
@@ -34,49 +52,133 @@ class FakeWalkController extends WalkController {
     state = WalkState(saved: state.saved, rejected: state.rejected);
     return null;
   }
+
+  @override
+  void pause() {
+    pauses++;
+    super.pause();
+  }
+
+  @override
+  void resume() {
+    resumes++;
+    super.resume();
+  }
 }
 
-Future<FakeWalkController> pumpWalk(
+class _FakeSpectrum extends SpectrumBandsNotifier {
+  @override
+  List<double> build() => _spectrumLevels;
+}
+
+class _FakeHistory extends LevelHistoryNotifier {
+  @override
+  List<double> build() => _historyLevels;
+}
+
+Future<(FakeWalkController, ProviderContainer)> pumpWalk(
   WidgetTester tester, {
   WalkState initial = const WalkState(),
   DateTime Function()? clock,
+  DbStats? stats,
+  Size size = const Size(400, 800),
+  double textScale = 1,
 }) async {
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
   final fake = FakeWalkController(initial);
+  final container = ProviderContainer(
+    overrides: [
+      aeroMotionEnabledProvider.overrideWithValue(false),
+      visualizerUpdateIntervalProvider.overrideWithValue(Duration.zero),
+      walkControllerProvider.overrideWith(() => fake),
+      liveDbStatsProvider.overrideWith(
+        (ref) =>
+            stats == null ? const Stream<DbStats>.empty() : Stream.value(stats),
+      ),
+      spectrumBandsProvider.overrideWith(_FakeSpectrum.new),
+      levelHistoryProvider.overrideWith(_FakeHistory.new),
+      if (clock != null) walkClockProvider.overrideWithValue(clock),
+    ],
+  );
+  addTearDown(container.dispose);
   await tester.pumpWidget(
-    ProviderScope(
-      overrides: [
-        walkControllerProvider.overrideWith(() => fake),
-        liveDbStatsProvider.overrideWith(
-          (ref) => const Stream<DbStats>.empty(),
+    UncontrolledProviderScope(
+      container: container,
+      child: MaterialApp(
+        theme: asfTheme(),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context)
+              .copyWith(textScaler: TextScaler.linear(textScale)),
+          child: child!,
         ),
-        if (clock != null) walkClockProvider.overrideWithValue(clock),
-      ],
-      child: const MaterialApp(home: WalkScreen()),
+        home: const WalkScreen(),
+      ),
     ),
   );
-  await tester.pump();
-  return fake;
+  await tester.pumpAndSettle();
+  return (fake, container);
 }
 
+Future<void> tapVisible(WidgetTester tester, Finder finder) async {
+  await tester.ensureVisible(finder);
+  await tester.pumpAndSettle();
+  await tester.tap(finder);
+  await tester.pumpAndSettle();
+}
+
+AeroSpectrumVisualizer visualizer(WidgetTester tester) =>
+    tester.widget<AeroSpectrumVisualizer>(find.byType(AeroSpectrumVisualizer));
+
 void main() {
-  testWidgets('tapping Start calls start and the button becomes Stop', (
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  testWidgets('uses the hardware header bar and the Aero background', (
     tester,
   ) async {
-    final fake = await pumpWalk(tester, clock: () => DateTime(2026, 1, 1, 12));
-    expect(find.text('Start'), findsOneWidget);
-    expect(find.text('Stop'), findsNothing);
+    await pumpWalk(tester);
+    expect(find.byType(AppBar), findsNothing);
+    expect(find.byType(AeroTopBar), findsOneWidget);
+    expect(find.text('WALK RECEIVER'), findsOneWidget);
+    expect(find.byType(AeroBackground), findsOneWidget);
+    expect(find.byType(AeroCarRadioDeck), findsOneWidget);
+    final led = tester.widget<AeroStatusLed>(find.byType(AeroStatusLed));
+    expect(led.active, isFalse);
+  });
 
-    await tester.tap(find.text('Start'));
-    await tester.pump();
+  testWidgets('keys call start, pause, resume and stop', (tester) async {
+    final (fake, _) = await pumpWalk(
+      tester,
+      clock: () => DateTime(2026, 1, 1, 12),
+    );
+    expect(find.text('START'), findsOneWidget);
+    expect(find.text('PAUSE'), findsNothing);
+    expect(find.text('STOP'), findsNothing);
 
+    await tapVisible(tester, find.byKey(AeroCarRadioDeck.startKey));
     expect(fake.starts, 1);
-    expect(find.text('Stop'), findsOneWidget);
-    expect(find.text('Start'), findsNothing);
+    expect(find.text('START'), findsNothing);
+    expect(find.text('PAUSE'), findsOneWidget);
+    expect(find.text('STOP'), findsOneWidget);
+    expect(find.text('MIC LIVE'), findsOneWidget);
 
-    await tester.tap(find.text('Stop'));
-    await tester.pump();
+    await tapVisible(tester, find.byKey(AeroCarRadioDeck.pauseKey));
+    expect(fake.pauses, 1);
+    expect(find.text('RESUME'), findsOneWidget);
+    expect(find.text('PAUSE'), findsNothing);
+    expect(find.text('PAUSED'), findsOneWidget);
+
+    await tapVisible(tester, find.byKey(AeroCarRadioDeck.pauseKey));
+    expect(fake.resumes, 1);
+    expect(find.text('PAUSE'), findsOneWidget);
+    expect(find.text('RESUME'), findsNothing);
+    expect(find.text('MIC LIVE'), findsOneWidget);
+
+    await tapVisible(tester, find.byKey(AeroCarRadioDeck.stopKey));
     expect(fake.stops, 1);
-    expect(find.text('Start'), findsOneWidget);
+    expect(find.text('START'), findsOneWidget);
+    expect(find.text('STOP'), findsNothing);
   });
 
   testWidgets('shows saved and rejected counts from the controller', (
@@ -97,6 +199,14 @@ void main() {
     expect(find.text('3'), findsOneWidget);
     expect(find.text('SAVED'), findsOneWidget);
     expect(find.text('REJECTED'), findsOneWidget);
+    final saved = tester.widget<AeroLcdDisplay>(
+      find.widgetWithText(AeroLcdDisplay, 'SAVED'),
+    );
+    expect(saved.glowColor, AsfColors.phosphorEmerald);
+    final rejected = tester.widget<AeroLcdDisplay>(
+      find.widgetWithText(AeroLcdDisplay, 'REJECTED'),
+    );
+    expect(rejected.glowColor, AsfColors.crimsonPulse);
   });
 
   testWidgets('elapsed time ticks every second in monospace', (tester) async {
@@ -120,6 +230,44 @@ void main() {
     expect(text.style?.fontFamily, asfMonoFamily);
   });
 
+  testWidgets('timer freezes while paused', (tester) async {
+    final start = DateTime(2026, 1, 1, 12);
+    var now = start.add(const Duration(seconds: 10));
+    await pumpWalk(
+      tester,
+      initial: WalkState(
+        status: WalkStatus.running,
+        sessionId: 1,
+        startedAt: start,
+      ),
+      clock: () => now,
+    );
+    expect(find.text('00:00:10'), findsOneWidget);
+
+    await tapVisible(tester, find.byKey(AeroCarRadioDeck.pauseKey));
+    now = start.add(const Duration(seconds: 30));
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.text('00:00:10'), findsOneWidget);
+  });
+
+  testWidgets('LEQ follows the live stats and is colored by level', (
+    tester,
+  ) async {
+    await pumpWalk(
+      tester,
+      stats: const DbStats(leq: 84.6, min: 40.2, max: 91.4),
+    );
+    expect(find.text('85'), findsOneWidget);
+    expect(find.text('40 / 91'), findsOneWidget);
+    final leq = tester.widget<AeroLcdDisplay>(
+      find.widgetWithText(AeroLcdDisplay, 'LEQ'),
+    );
+    expect(leq.glowColor, AsfColors.crimsonPulse);
+    expect(vfdLevelColor(40), AsfColors.phosphorEmerald);
+    expect(vfdLevelColor(60), AsfColors.amberPeak);
+    expect(vfdLevelColor(80), AsfColors.crimsonPulse);
+  });
+
   testWidgets('shows a message when the walk failed', (tester) async {
     await pumpWalk(
       tester,
@@ -129,8 +277,164 @@ void main() {
       ),
     );
     expect(find.textContaining('permissions are required'), findsOneWidget);
-    expect(find.text('Start'), findsOneWidget);
+    expect(find.text('START'), findsOneWidget);
   });
+
+  testWidgets('shows the weak GPS strip above the deck', (tester) async {
+    await pumpWalk(
+      tester,
+      initial: WalkState(
+        status: WalkStatus.running,
+        sessionId: 1,
+        startedAt: DateTime(2026, 1, 1, 12),
+        consecutiveRejected: 3,
+      ),
+      clock: () => DateTime(2026, 1, 1, 12),
+    );
+    final strip = find.text('Weak GPS signal');
+    expect(strip, findsOneWidget);
+    expect(
+      tester.getBottomLeft(strip).dy,
+      lessThan(tester.getTopLeft(find.byType(AeroCarRadioDeck)).dy),
+    );
+  });
+
+  testWidgets('turning the knob updates and persists the calibration', (
+    tester,
+  ) async {
+    final (_, container) = await pumpWalk(tester);
+    final knob = find.byKey(AeroCarRadioDeck.knobKey);
+    await tester.ensureVisible(knob);
+    await tester.pumpAndSettle();
+    // 50 px of the 200 px vertical extent is a quarter of the 20 dB range.
+    final gesture = await tester.startGesture(tester.getCenter(knob));
+    await tester.pump();
+    for (var i = 0; i < 5; i++) {
+      await gesture.moveBy(const Offset(0, -10));
+      await tester.pump();
+    }
+    await gesture.up();
+    await tester.pump(kDoubleTapTimeout);
+    await tester.pumpAndSettle();
+
+    expect(container.read(micCalibrationOffsetProvider).value, 5);
+    expect(tester.widget<AeroRotaryKnob>(knob).value, 5);
+    expect(find.text('+5.0 dB'), findsOneWidget);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getDouble(SettingsRepository.micCalibrationOffsetKey), 5);
+  });
+
+  testWidgets('double-tapping the knob resets the calibration', (tester) async {
+    SharedPreferences.setMockInitialValues({
+      SettingsRepository.micCalibrationOffsetKey: -2.0,
+    });
+    final (_, container) = await pumpWalk(tester);
+    expect(container.read(micCalibrationOffsetProvider).value, -2);
+    final knob = find.byKey(AeroCarRadioDeck.knobKey);
+    await tester.ensureVisible(knob);
+    await tester.pumpAndSettle();
+    await tester.tap(knob);
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tap(knob);
+    await tester.pumpAndSettle();
+    expect(container.read(micCalibrationOffsetProvider).value, 0);
+  });
+
+  testWidgets('mode toggle switches the visualizer input and persists it', (
+    tester,
+  ) async {
+    final (_, container) = await pumpWalk(tester);
+    expect(visualizer(tester).levels, _spectrumLevels);
+    expect(
+      tester.widget<AeroToggle>(find.byKey(WalkScreen.spectrumToggleKey)).value,
+      isTrue,
+    );
+
+    await tapVisible(tester, find.byKey(WalkScreen.historyToggleKey));
+    expect(
+      container.read(visualizerModeProvider).value,
+      VisualizerMode.levelHistory,
+    );
+    expect(visualizer(tester).levels, _historyLevels);
+    expect(
+      tester.widget<AeroToggle>(find.byKey(WalkScreen.historyToggleKey)).value,
+      isTrue,
+    );
+    final prefs = await SharedPreferences.getInstance();
+    expect(
+      prefs.getString(SettingsRepository.visualizerModeKey),
+      VisualizerMode.levelHistory.name,
+    );
+
+    await tapVisible(tester, find.byKey(WalkScreen.spectrumToggleKey));
+    expect(visualizer(tester).levels, _spectrumLevels);
+    expect(
+      prefs.getString(SettingsRepository.visualizerModeKey),
+      VisualizerMode.spectrum.name,
+    );
+  });
+
+  testWidgets('loads the stored visualizer mode', (tester) async {
+    SharedPreferences.setMockInitialValues({
+      SettingsRepository.visualizerModeKey: VisualizerMode.levelHistory.name,
+    });
+    await pumpWalk(tester);
+    expect(visualizer(tester).levels, _historyLevels);
+  });
+
+  testWidgets('visualizer is idle unless the walk is running', (tester) async {
+    await pumpWalk(tester, clock: () => DateTime(2026, 1, 1, 12));
+    expect(visualizer(tester).idle, isTrue);
+
+    await tapVisible(tester, find.byKey(AeroCarRadioDeck.startKey));
+    expect(visualizer(tester).idle, isFalse);
+
+    await tapVisible(tester, find.byKey(AeroCarRadioDeck.pauseKey));
+    expect(visualizer(tester).idle, isTrue);
+  });
+
+  testWidgets('landscape puts the deck left and the visualizer right', (
+    tester,
+  ) async {
+    await pumpWalk(tester, size: const Size(800, 400));
+    final deck = tester.getRect(find.byType(AeroCarRadioDeck));
+    final vis = tester.getRect(find.byType(AeroSpectrumVisualizer));
+    expect(vis.left, greaterThanOrEqualTo(deck.right));
+  });
+
+  for (final size in const [Size(320, 640), Size(640, 320)]) {
+    for (final active in [false, true]) {
+      testWidgets('no overflow at ${size.width.toInt()}x${size.height.toInt()} '
+          'with 1.3x text (${active ? 'paused' : 'idle'})', (tester) async {
+        await pumpWalk(
+          tester,
+          size: size,
+          textScale: 1.3,
+          stats: const DbStats(leq: 62.4, min: 48, max: 103),
+          clock: () => DateTime(2026, 1, 1, 12, 34, 56),
+          initial: active
+              ? WalkState(
+                  status: WalkStatus.paused,
+                  sessionId: 1,
+                  startedAt: DateTime(2026, 1, 1, 12),
+                  pausedAt: DateTime(2026, 1, 1, 12, 34, 56),
+                  saved: 12345,
+                  rejected: 678,
+                  consecutiveRejected: 3,
+                )
+              : const WalkState(
+                  status: WalkStatus.error,
+                  error: WalkError.storageFailed,
+                ),
+        );
+        expect(tester.takeException(), isNull);
+        await tester.ensureVisible(find.text('REJECTED'));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(find.byType(AeroSpectrumVisualizer), findsOneWidget);
+      });
+    }
+  }
 
   test('formatElapsed pads and clamps', () {
     expect(formatElapsed(Duration.zero), '00:00:00');
