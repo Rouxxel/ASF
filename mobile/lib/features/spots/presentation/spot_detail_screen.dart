@@ -7,9 +7,11 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/router/app_router.dart';
 import '../../../core/services/app_paths.dart';
 import '../../../core/theme/tokens.dart';
+import '../../../core/theme/widgets/aero_background.dart';
+import '../../../core/theme/widgets/aero_lcd_display.dart';
+import '../../../core/theme/widgets/aero_top_bar.dart';
 import '../../../core/theme/widgets/gel_button.dart';
 import '../../../core/theme/widgets/glass_panel.dart';
-import '../../../core/theme/widgets/led_readout.dart';
 import '../../map/domain/db_color_scale.dart';
 import '../data/spot_providers.dart';
 import '../domain/spot.dart';
@@ -21,23 +23,74 @@ class SpotDetailScreen extends ConsumerWidget {
 
   final String id;
 
+  /// Key of the Edit gel button.
+  static const Key editKey = ValueKey('spotDetail.edit');
+
+  /// Key of the Delete gel button.
+  static const Key deleteKey = ValueKey('spotDetail.delete');
+
+  /// Key of the View 3D gel button.
+  static const Key view3dKey = ValueKey('spotDetail.view3d');
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final spotId = int.tryParse(id);
     if (spotId == null) return const _NotFound();
     final spot = ref.watch(spotByIdProvider(spotId));
     return spot.when(
-      loading: () => Scaffold(
-        appBar: AppBar(title: const Text('Spot')),
-        body: const Center(child: CircularProgressIndicator()),
+      loading: () => const _Shell(
+        title: 'Spot',
+        child: Center(child: CircularProgressIndicator()),
       ),
-      error: (error, _) => Scaffold(
-        appBar: AppBar(title: const Text('Spot')),
-        body: const Center(child: Text('Could not load this spot.')),
+      error: (error, _) => const _Shell(
+        title: 'Spot',
+        child: _Message('Could not load this spot.'),
       ),
       data: (data) => data == null
           ? const _NotFound()
           : _SpotDetailView(spot: data, spotId: spotId),
+    );
+  }
+}
+
+/// Header bar over the Aero background, shared by every state.
+class _Shell extends StatelessWidget {
+  const _Shell({required this.title, required this.child});
+
+  final String title;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: AsfColors.obsidianVoid,
+      appBar: AeroTopBar(title: title),
+      body: AeroBackground(child: SafeArea(top: false, child: child)),
+    );
+  }
+}
+
+class _Message extends StatelessWidget {
+  const _Message(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: GlassPanel(
+          child: Text(
+            text,
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              color: AsfColors.textPrimary,
+              shadows: AsfShadows.text,
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -47,10 +100,7 @@ class _NotFound extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Spot')),
-      body: const Center(child: Text('Spot not found')),
-    );
+    return const _Shell(title: 'Spot', child: _Message('Spot not found'));
   }
 }
 
@@ -59,6 +109,10 @@ class _SpotDetailView extends ConsumerWidget {
 
   final Spot spot;
   final int spotId;
+
+  /// Widths at or above this, in landscape, use the two-column layout.
+  static const double _wideBreakpoint = 560;
+  static const double _gap = 16;
 
   static String _two(int n) => n.toString().padLeft(2, '0');
 
@@ -69,6 +123,7 @@ class _SpotDetailView extends ConsumerWidget {
   Future<void> _edit(BuildContext context, WidgetRef ref) async {
     final edited = await showDialog<Spot>(
       context: context,
+      barrierColor: AsfColors.scrim,
       builder: (_) => _EditDialog(spot: spot),
     );
     if (edited == null) return;
@@ -80,19 +135,13 @@ class _SpotDetailView extends ConsumerWidget {
   Future<void> _delete(BuildContext context, WidgetRef ref) async {
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Delete spot?'),
+      barrierColor: AsfColors.scrim,
+      builder: (ctx) => _AeroDialog(
+        title: 'Delete spot?',
         content: const Text('This also removes its photo and 3D scan.'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Delete'),
-          ),
-        ],
+        cancel: () => Navigator.of(ctx).pop(false),
+        confirmLabel: 'Delete',
+        confirm: () => Navigator.of(ctx).pop(true),
       ),
     );
     if (confirmed != true) return;
@@ -112,87 +161,293 @@ class _SpotDetailView extends ConsumerWidget {
     final paths = ref.watch(appPathsProvider).asData?.value;
     final photoPath = spot.photoPath;
     final dbAvg = spot.dbAvg;
-    final notes = spot.notes?.trim() ?? '';
-    final tag = spot.tag;
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(spot.title),
-        actions: [
-          IconButton(
-            tooltip: 'Edit',
-            icon: const Icon(Icons.edit),
-            onPressed: () => _edit(context, ref),
-          ),
-          IconButton(
-            tooltip: 'Delete',
-            icon: const Icon(Icons.delete),
-            onPressed: () => _delete(context, ref),
-          ),
-        ],
-      ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          if (photoPath != null && paths != null) ...[
-            ClipRRect(
-              borderRadius: const BorderRadius.all(Radius.circular(20)),
-              child: Image.file(
-                File(paths.toAbsolute(photoPath)),
-                height: 220,
-                fit: BoxFit.cover,
-                errorBuilder: (_, _, _) => const SizedBox(
-                  height: 220,
-                  child: Center(child: Text('Photo unavailable')),
-                ),
-              ),
+    final photo = photoPath != null && paths != null
+        ? _ChromePhotoFrame(file: File(paths.toAbsolute(photoPath)))
+        : null;
+    final lcd = dbAvg == null
+        ? null
+        : Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: AeroLcdDisplay(
+              label: 'AVG NOISE',
+              value: dbAvg.toStringAsFixed(1),
+              unit: 'dB',
+              glowColor: DbColorScale.colorFor(dbAvg),
             ),
-            const SizedBox(height: 16),
-          ],
-          GlassPanel(
-            child: Column(
+          );
+    final card = _DetailCard(spot: spot, time: _formatTime(spot.createdAt));
+    final actions = _Actions(
+      onView3d: spot.glbPath == null
+          ? null
+          : () => context.push(AppRoutes.viewerFor('$spotId')),
+      onEdit: () => _edit(context, ref),
+      onDelete: () => _delete(context, ref),
+    );
+
+    return _Shell(
+      title: spot.title,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final wide =
+              constraints.maxWidth > constraints.maxHeight &&
+              constraints.maxWidth >= _wideBreakpoint;
+          if (!wide) {
+            return SingleChildScrollView(
+              padding: const EdgeInsets.all(_gap),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (photo != null) ...[photo, const SizedBox(height: _gap)],
+                  card,
+                  if (lcd != null) ...[const SizedBox(height: _gap), lcd],
+                  const SizedBox(height: _gap + 8),
+                  actions,
+                ],
+              ),
+            );
+          }
+          final left = [
+            ?photo,
+            if (photo != null && lcd != null) const SizedBox(height: _gap),
+            ?lcd,
+          ];
+          return SingleChildScrollView(
+            padding: const EdgeInsets.all(_gap),
+            child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(spot.title, style: Theme.of(context).textTheme.titleLarge),
-                if (tag != null) ...[
-                  const SizedBox(height: 8),
-                  Chip(label: Text(tag.label)),
+                if (left.isNotEmpty) ...[
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: left,
+                    ),
+                  ),
+                  const SizedBox(width: _gap),
                 ],
-                const SizedBox(height: 12),
-                Text(
-                  _formatTime(spot.createdAt),
-                  style: const TextStyle(color: AsfColors.silver),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      card,
+                      const SizedBox(height: _gap),
+                      actions,
+                    ],
+                  ),
                 ),
-                if (notes.isNotEmpty) ...[
-                  const SizedBox(height: 12),
-                  Text(notes),
-                ],
               ],
             ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// Glass card with the title, tag, time and notes.
+class _DetailCard extends StatelessWidget {
+  const _DetailCard({required this.spot, required this.time});
+
+  final Spot spot;
+  final String time;
+
+  @override
+  Widget build(BuildContext context) {
+    final notes = spot.notes?.trim() ?? '';
+    final tag = spot.tag;
+    return GlassPanel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            spot.title,
+            style: Theme.of(context).textTheme.titleLarge?.copyWith(
+              color: AsfColors.textPrimary,
+              shadows: AsfShadows.text,
+            ),
           ),
-          if (dbAvg != null) ...[
-            const SizedBox(height: 16),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: LedReadout(
-                label: 'AVG NOISE',
-                value: '${dbAvg.toStringAsFixed(1)} dB',
-                color: DbColorScale.colorFor(dbAvg),
+          if (tag != null) ...[
+            const SizedBox(height: 8),
+            Chip(
+              label: Text(
+                tag.label,
+                maxLines: 1,
+                softWrap: false,
+                overflow: TextOverflow.ellipsis,
               ),
             ),
           ],
-          if (spot.glbPath != null) ...[
-            const SizedBox(height: 24),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: GelButton(
-                onPressed: () => context.push(AppRoutes.viewerFor('$spotId')),
-                child: const Text('View 3D'),
+          const SizedBox(height: 12),
+          Text(
+            time,
+            style: Theme.of(context).textTheme.labelMedium?.copyWith(
+              color: AsfColors.textMuted,
+              shadows: AsfShadows.text,
+            ),
+          ),
+          if (notes.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Text(
+              notes,
+              style: const TextStyle(
+                color: AsfColors.textPrimary,
+                shadows: AsfShadows.text,
               ),
             ),
           ],
         ],
       ),
+    );
+  }
+}
+
+/// Spot photo inside a liquid-chrome bezel.
+class _ChromePhotoFrame extends StatelessWidget {
+  const _ChromePhotoFrame({required this.file});
+
+  final File file;
+
+  static const double _height = 220;
+  static const _outerRadius = BorderRadius.all(Radius.circular(20));
+  static const _innerRadius = BorderRadius.all(Radius.circular(16));
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: AsfGradients.liquidChrome,
+        borderRadius: _outerRadius,
+        border: Border.all(color: AsfColors.chromeLight),
+        boxShadow: AsfShadows.depth,
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(4),
+        child: ClipRRect(
+          borderRadius: _innerRadius,
+          child: ColoredBox(
+            color: AsfColors.obsidianVoid,
+            child: Image.file(
+              file,
+              height: _height,
+              width: double.infinity,
+              fit: BoxFit.cover,
+              errorBuilder: (_, _, _) => const SizedBox(
+                height: _height,
+                child: Center(
+                  child: Text(
+                    'Photo unavailable',
+                    style: TextStyle(color: AsfColors.textMuted),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Gel buttons for View 3D (only with a scan), Edit and Delete.
+class _Actions extends StatelessWidget {
+  const _Actions({
+    required this.onView3d,
+    required this.onEdit,
+    required this.onDelete,
+  });
+
+  final VoidCallback? onView3d;
+  final VoidCallback onEdit;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    return Wrap(
+      spacing: 12,
+      runSpacing: 12,
+      children: [
+        if (onView3d != null)
+          GelButton(
+            key: SpotDetailScreen.view3dKey,
+            onPressed: onView3d,
+            child: const _ButtonLabel(icon: Icons.view_in_ar, text: 'View 3D'),
+          ),
+        GelButton(
+          key: SpotDetailScreen.editKey,
+          onPressed: onEdit,
+          child: const _ButtonLabel(icon: Icons.edit, text: 'Edit'),
+        ),
+        GelButton(
+          key: SpotDetailScreen.deleteKey,
+          onPressed: onDelete,
+          child: const _ButtonLabel(icon: Icons.delete, text: 'Delete'),
+        ),
+      ],
+    );
+  }
+}
+
+class _ButtonLabel extends StatelessWidget {
+  const _ButtonLabel({required this.icon, required this.text});
+
+  final IconData icon;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 18),
+        const SizedBox(width: 8),
+        Text(
+          text,
+          maxLines: 1,
+          softWrap: false,
+          overflow: TextOverflow.ellipsis,
+        ),
+      ],
+    );
+  }
+}
+
+/// Smoked-glass dialog with a muted Cancel key and a gel confirm button.
+///
+/// The glass surface, rim and type come from the theme's dialog defaults.
+class _AeroDialog extends StatelessWidget {
+  const _AeroDialog({
+    required this.title,
+    required this.content,
+    required this.cancel,
+    required this.confirmLabel,
+    required this.confirm,
+  });
+
+  final String title;
+  final Widget content;
+  final VoidCallback cancel;
+  final String confirmLabel;
+  final VoidCallback confirm;
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(title),
+      content: content,
+      actionsAlignment: MainAxisAlignment.end,
+      actions: [
+        TextButton(
+          onPressed: cancel,
+          style: TextButton.styleFrom(foregroundColor: AsfColors.textMuted),
+          child: const Text('Cancel', maxLines: 1, softWrap: false),
+        ),
+        GelButton(
+          onPressed: confirm,
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+          child: Text(confirmLabel, maxLines: 1, softWrap: false),
+        ),
+      ],
     );
   }
 }
@@ -250,8 +505,8 @@ class _EditDialogState extends State<_EditDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('Edit spot'),
+    return _AeroDialog(
+      title: 'Edit spot',
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -272,13 +527,9 @@ class _EditDialogState extends State<_EditDialog> {
           ],
         ),
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
-        ),
-        TextButton(onPressed: _save, child: const Text('Save')),
-      ],
+      cancel: () => Navigator.of(context).pop(),
+      confirmLabel: 'Save',
+      confirm: _save,
     );
   }
 }
