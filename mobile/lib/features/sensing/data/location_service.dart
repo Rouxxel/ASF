@@ -41,10 +41,23 @@ const String locationNotificationText = 'Logging sound levels';
 
 /// [LocationSource] backed by the `geolocator` package.
 class GeolocatorLocationSource implements LocationSource {
-  const GeolocatorLocationSource({this.distanceFilterMeters = 0});
+  const GeolocatorLocationSource({
+    this.distanceFilterMeters = 0,
+    this.foregroundNotification = true,
+  });
 
   /// Minimum movement in meters before a new position is emitted.
   final int distanceFilterMeters;
+
+  /// Whether [positions] runs as an Android foreground service with the
+  /// [locationNotificationTitle] notification, so walks keep logging with
+  /// the screen off. Screens that only show positions while visible turn it
+  /// off.
+  ///
+  /// geolocator keeps one native position stream per app: while a stream is
+  /// listened to, later callers share it with the settings it was opened
+  /// with.
+  final bool foregroundNotification;
 
   static LocationFix _fix(Position p) => LocationFix(
     latitude: p.latitude,
@@ -68,18 +81,27 @@ class GeolocatorLocationSource implements LocationSource {
     locationSettings: AndroidSettings(
       accuracy: LocationAccuracy.high,
       distanceFilter: distanceFilterMeters,
-      foregroundNotificationConfig: const ForegroundNotificationConfig(
-        notificationTitle: locationNotificationTitle,
-        notificationText: locationNotificationText,
-        enableWakeLock: true,
-        setOngoing: true,
-      ),
+      foregroundNotificationConfig: foregroundNotification
+          ? const ForegroundNotificationConfig(
+              notificationTitle: locationNotificationTitle,
+              notificationText: locationNotificationText,
+              enableWakeLock: true,
+              setOngoing: true,
+            )
+          : null,
     ),
   ).map(_fix);
 }
 
 /// Why a location request did not produce a position.
 enum LocationFailure { permissionDenied, serviceDisabled, unavailable }
+
+/// Maps an error emitted by a position stream to a [LocationFailure].
+LocationFailure locationFailureOf(Object error) => switch (error) {
+  PermissionDeniedException() => LocationFailure.permissionDenied,
+  LocationServiceDisabledException() => LocationFailure.serviceDisabled,
+  _ => LocationFailure.unavailable,
+};
 
 /// Outcome of [LocationService.currentPosition]: a fix or a failure.
 class LocationResult {

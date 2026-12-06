@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -50,31 +52,106 @@ class _MapScreenState extends ConsumerState<MapScreen> {
   static const _gap = 8.0;
 
   final MapController _controller = MapController();
+  late final MapLocationNotifier _location;
+  late final AppLifecycleListener _lifecycle;
+
+  /// Whether the camera re-centres on each new fix. LOCATE turns it on, a
+  /// user drag or pinch turns it off.
+  bool _following = false;
+
+  /// Set once the user has been located; the live stream then runs while
+  /// the map is the visible route and the app is in the foreground.
+  bool _liveWanted = false;
+  bool _routeCurrent = true;
+  bool _appVisible = true;
 
   @override
   void initState() {
     super.initState();
+    _location = ref.read(mapLocationProvider.notifier);
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    _appVisible = lifecycle == null || _isVisible(lifecycle);
+    _lifecycle = AppLifecycleListener(onStateChange: _onLifecycleChanged);
     // Silent attempt; failures only surface when the user taps the button.
     WidgetsBinding.instance.addPostFrameCallback((_) => _locate(silent: true));
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // A covered map stops listening, so a walk started on the screen above
+    // opens its own foreground position stream instead of sharing this one.
+    final current = ModalRoute.isCurrentOf(context) ?? true;
+    if (current != _routeCurrent) {
+      _routeCurrent = current;
+      _syncTracking();
+    }
+  }
+
+  @override
   void dispose() {
+    _lifecycle.dispose();
+    _location.stopTracking();
     _controller.dispose();
     super.dispose();
   }
 
+  static bool _isVisible(AppLifecycleState state) =>
+      state == AppLifecycleState.resumed || state == AppLifecycleState.inactive;
+
+  void _onLifecycleChanged(AppLifecycleState state) {
+    final visible = _isVisible(state);
+    if (visible == _appVisible) return;
+    _appVisible = visible;
+    _syncTracking();
+  }
+
+  /// Runs the live stream exactly while it is wanted and the map is seen.
+  void _syncTracking() {
+    if (_liveWanted && _routeCurrent && _appVisible) {
+      unawaited(_location.startTracking());
+    } else {
+      _location.stopTracking();
+    }
+  }
+
+  /// Re-opens the live stream, e.g. after a walk ends, so the map does not
+  /// keep the walk's foreground stream (and its notification) alive.
+  void _restartTracking() {
+    _location.stopTracking();
+    _syncTracking();
+  }
+
   Future<void> _locate({bool silent = false}) async {
-    final state = await ref.read(mapLocationProvider.notifier).locate();
+    final state = await _location.locate();
     if (!mounted) return;
     final position = state.position;
     if (state.failure == null && position != null) {
       _controller.move(position, _locatedZoom);
+      setState(() => _following = true);
+      _liveWanted = true;
+      _syncTracking();
     } else if (!silent) {
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(SnackBar(content: Text(_failureMessage(state.failure))));
     }
+  }
+
+  void _onLocationChanged(MapLocationState? previous, MapLocationState next) {
+    if (next.failure != null) {
+      _liveWanted = false;
+      if (_following) setState(() => _following = false);
+      return;
+    }
+    final position = next.position;
+    if (_following && position != null && position != previous?.position) {
+      _controller.move(position, _controller.camera.zoom);
+    }
+  }
+
+  void _onCameraChanged(MapCamera camera, bool hasGesture) {
+    if (hasGesture && _following) setState(() => _following = false);
   }
 
   static String _failureMessage(LocationFailure? failure) => switch (failure) {
@@ -85,6 +162,11 @@ class _MapScreenState extends ConsumerState<MapScreen> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(mapLocationProvider, _onLocationChanged);
+    ref.listen(
+      walkControllerProvider.select((state) => state.isActive),
+      (_, _) => _restartTracking(),
+    );
     final size = MediaQuery.sizeOf(context);
     final landscape = size.width > size.height;
     return Scaffold(
@@ -99,9 +181,10 @@ class _MapScreenState extends ConsumerState<MapScreen> {
           Positioned.fill(
             child: FlutterMap(
               mapController: _controller,
-              options: const MapOptions(
+              options: MapOptions(
                 initialCenter: _fallbackCenter,
                 initialZoom: _fallbackZoom,
+                onPositionChanged: _onCameraChanged,
               ),
               children: _buildLayers(),
             ),
@@ -130,7 +213,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     children: [
       const Center(child: _LayerSwitch()),
       const Spacer(),
-      _CenterKey(onPressed: _locate),
+      _CenterKey(following: _following, onPressed: _locate),
       const SizedBox(height: _gap),
       const _Attribution(),
       const SizedBox(height: _gap),
@@ -148,7 +231,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
           children: [
             const Center(child: _LayerSwitch()),
             const Spacer(),
-            _CenterKey(onPressed: _locate),
+            _CenterKey(following: _following, onPressed: _locate),
             const SizedBox(height: _gap),
             const _Attribution(),
           ],
@@ -263,10 +346,12 @@ class _LayerSwitch extends ConsumerWidget {
   }
 }
 
-/// Small chrome key that centers the map on the user.
+/// Small chrome key that centers the map on the user. Its LED is lit while
+/// the camera follows the user.
 class _CenterKey extends StatelessWidget {
-  const _CenterKey({required this.onPressed});
+  const _CenterKey({required this.following, required this.onPressed});
 
+  final bool following;
   final VoidCallback onPressed;
 
   @override
@@ -277,6 +362,7 @@ class _CenterKey extends StatelessWidget {
         key: MapScreen.centerKeyKey,
         icon: Icons.my_location,
         label: 'LOCATE',
+        active: following,
         onPressed: onPressed,
       ),
     );
