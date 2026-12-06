@@ -1,3 +1,4 @@
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -39,6 +40,54 @@ Future<ProviderContainer> _pump(
 MapLayerMode? _layerMode(ProviderContainer container) =>
     container.read(mapLayerModeProvider).value;
 
+/// Asserts that the layer [label] is drawn in full: no ellipsis, no clipped
+/// paragraph, only ever scaled down, and inside its segment.
+void _expectLabelNotTruncated(
+  WidgetTester tester,
+  MapLayerMode mode,
+  String label,
+) {
+  final segment = find.byKey(AeroSegmentedSwitch.segmentKey(mode));
+  final text = find.descendant(of: segment, matching: find.text(label));
+  final widget = tester.widget<Text>(text);
+  expect(widget.overflow, isNot(TextOverflow.ellipsis), reason: label);
+  expect(widget.maxLines, 1, reason: label);
+
+  final paragraph = tester.renderObject<RenderParagraph>(text);
+  expect(paragraph.didExceedMaxLines, isFalse, reason: label);
+  expect(
+    paragraph.size.width,
+    greaterThanOrEqualTo(
+      paragraph.getMaxIntrinsicWidth(double.infinity) - 0.01,
+    ),
+    reason: '$label is cut off',
+  );
+
+  final fitted = find.ancestor(of: text, matching: find.byType(FittedBox));
+  expect(fitted, findsOneWidget, reason: label);
+  expect(tester.widget<FittedBox>(fitted).fit, BoxFit.scaleDown);
+  final box = tester.renderObject<RenderFittedBox>(fitted);
+  final transform = Matrix4.identity();
+  box.applyPaintTransform(box.child!, transform);
+  expect(
+    transform.getMaxScaleOnAxis(),
+    lessThanOrEqualTo(1 + 1e-6),
+    reason: label,
+  );
+
+  final segmentRect = tester.getRect(segment);
+  final textRect = tester.getRect(text);
+  expect(textRect.left, greaterThanOrEqualTo(segmentRect.left - 0.01));
+  expect(textRect.right, lessThanOrEqualTo(segmentRect.right + 0.01));
+}
+
+const _layerLabels = {
+  MapLayerMode.both: 'BOTH',
+  MapLayerMode.heatmap: 'HEATMAP',
+  MapLayerMode.dots: 'DOTS',
+  MapLayerMode.off: 'OFF',
+};
+
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
@@ -68,6 +117,43 @@ void main() {
         divider.bottom,
         lessThanOrEqualTo(tester.getRect(find.text('Max loudness')).top),
       );
+    });
+
+    testWidgets('layer segments form a 2x2 grid', (tester) async {
+      await _pump(tester);
+      Rect rect(MapLayerMode mode) =>
+          tester.getRect(find.byKey(AeroSegmentedSwitch.segmentKey(mode)));
+      final both = rect(MapLayerMode.both);
+      final heatmap = rect(MapLayerMode.heatmap);
+      final dots = rect(MapLayerMode.dots);
+      final off = rect(MapLayerMode.off);
+      // Row 1: BOTH | HEATMAP; row 2: DOTS | OFF.
+      expect(heatmap.top, closeTo(both.top, 0.01));
+      expect(heatmap.left, greaterThan(both.right));
+      expect(dots.left, closeTo(both.left, 0.01));
+      expect(dots.top, greaterThan(both.bottom));
+      expect(off.top, closeTo(dots.top, 0.01));
+      expect(off.left, closeTo(heatmap.left, 0.01));
+      for (final r in [heatmap, dots, off]) {
+        expect(r.size.width, closeTo(both.size.width, 0.01));
+        expect(r.size.height, closeTo(both.size.height, 0.01));
+      }
+    });
+
+    testWidgets('HEATMAP is not truncated at 320 dp with 1.3x text', (
+      tester,
+    ) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+      addTearDown(tester.platformDispatcher.clearAllTestValues);
+      await _pump(tester, size: const Size(320, 640));
+      await tester.tap(
+        find.byKey(AeroSegmentedSwitch.segmentKey(MapLayerMode.heatmap)),
+      );
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      for (final MapEntry(key: mode, value: label) in _layerLabels.entries) {
+        _expectLabelNotTruncated(tester, mode, label);
+      }
     });
 
     testWidgets('shows the persisted mode', (tester) async {

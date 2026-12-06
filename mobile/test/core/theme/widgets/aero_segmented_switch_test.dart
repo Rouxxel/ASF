@@ -33,9 +33,10 @@ Widget _host(Widget child, {double width = 320, double textScale = 1.0}) {
 
 /// Stateful host that applies every reported value.
 class _Harness extends StatefulWidget {
-  const _Harness({required this.changes});
+  const _Harness({required this.changes, this.columns});
 
   final List<_Mode> changes;
+  final int? columns;
 
   @override
   State<_Harness> createState() => _HarnessState();
@@ -49,6 +50,7 @@ class _HarnessState extends State<_Harness> {
     segments: _segments,
     value: _value,
     semanticsLabel: 'Map layers',
+    columns: widget.columns,
     onChanged: (v) {
       widget.changes.add(v);
       setState(() => _value = v);
@@ -58,6 +60,33 @@ class _HarnessState extends State<_Harness> {
 
 Color? _labelColor(WidgetTester tester, String label) =>
     tester.widget<Text>(find.text(label)).style?.color;
+
+/// Asserts [text] is drawn in full inside [segment]: not clipped to fewer
+/// glyphs, only ever scaled down by its [FittedBox].
+void _expectFitsUnclipped(WidgetTester tester, Finder text, Finder segment) {
+  final paragraph = tester.renderObject<RenderParagraph>(text);
+  expect(paragraph.didExceedMaxLines, isFalse);
+  expect(
+    paragraph.size.width,
+    greaterThanOrEqualTo(
+      paragraph.getMaxIntrinsicWidth(double.infinity) - 0.01,
+    ),
+  );
+  final fitted = find.ancestor(of: text, matching: find.byType(FittedBox));
+  expect(fitted, findsOneWidget);
+  expect(tester.widget<FittedBox>(fitted).fit, BoxFit.scaleDown);
+  final box = tester.renderObject<RenderFittedBox>(fitted);
+  final transform = Matrix4.identity();
+  box.applyPaintTransform(box.child!, transform);
+  expect(transform.getMaxScaleOnAxis(), lessThanOrEqualTo(1 + 1e-6));
+
+  final segmentRect = tester.getRect(segment);
+  final textRect = tester.getRect(text);
+  expect(textRect.left, greaterThanOrEqualTo(segmentRect.left - 0.01));
+  expect(textRect.right, lessThanOrEqualTo(segmentRect.right + 0.01));
+  expect(textRect.top, greaterThanOrEqualTo(segmentRect.top - 0.01));
+  expect(textRect.bottom, lessThanOrEqualTo(segmentRect.bottom + 0.01));
+}
 
 BoxDecoration _segmentDecoration(WidgetTester tester, _Mode mode) {
   final container = tester.widget<AnimatedContainer>(
@@ -133,9 +162,10 @@ void main() {
       final text = tester.widget<Text>(find.text(label));
       expect(text.maxLines, 1);
       expect(text.softWrap, isFalse);
-      expect(text.overflow, TextOverflow.ellipsis);
+      expect(text.overflow, isNot(TextOverflow.ellipsis));
+      _expectFitsUnclipped(tester, find.text(label), segment);
 
-      // One line: no wrapping even when the label ellipsizes.
+      // One line: no wrapping.
       final paragraph = tester.renderObject<RenderParagraph>(find.text(label));
       final lineHeight = paragraph.getFullHeightForCaret(
         const TextPosition(offset: 0),
@@ -147,6 +177,101 @@ void main() {
     }
     // Narrow segments hide their icons to give the label the room.
     expect(find.byIcon(Icons.layers), findsNothing);
+  });
+
+  testWidgets('defaults to one row', (tester) async {
+    await tester.pumpWidget(_host(_Harness(changes: [])));
+    final tops = [
+      for (final (mode, _, _) in _segments)
+        tester.getRect(find.byKey(AeroSegmentedSwitch.segmentKey(mode))).top,
+    ];
+    for (final top in tops) {
+      expect(top, closeTo(tops.first, 0.01));
+    }
+  });
+
+  for (final (width, textScale) in const [(300.0, 1.3), (600.0, 1.0)]) {
+    testWidgets('columns: 2 forms a 2x2 grid at $width dp, ${textScale}x', (
+      tester,
+    ) async {
+      tester.view.physicalSize = Size(width, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        _host(
+          _Harness(changes: [], columns: 2),
+          width: width,
+          textScale: textScale,
+        ),
+      );
+      expect(tester.takeException(), isNull);
+
+      Rect rect(_Mode mode) =>
+          tester.getRect(find.byKey(AeroSegmentedSwitch.segmentKey(mode)));
+      final both = rect(_Mode.both);
+      final heatmap = rect(_Mode.heatmap);
+      final dots = rect(_Mode.dots);
+      final off = rect(_Mode.off);
+      expect(heatmap.top, closeTo(both.top, 0.01));
+      expect(off.top, closeTo(dots.top, 0.01));
+      expect(dots.left, closeTo(both.left, 0.01));
+      expect(off.left, closeTo(heatmap.left, 0.01));
+      for (final r in [heatmap, dots, off]) {
+        expect(r.size.width, closeTo(both.size.width, 0.01));
+        expect(r.size.height, closeTo(both.size.height, 0.01));
+      }
+      // Same gap between columns and between rows.
+      final columnGap = heatmap.left - both.right;
+      final rowGap = dots.top - both.bottom;
+      expect(columnGap, greaterThan(0));
+      expect(rowGap, closeTo(columnGap, 0.01));
+
+      final switchRect = tester.getRect(
+        find.byType(AeroSegmentedSwitch<_Mode>),
+      );
+      expect(switchRect.width, lessThanOrEqualTo(width));
+      for (final (mode, label, _) in _segments) {
+        final segment = find.byKey(AeroSegmentedSwitch.segmentKey(mode));
+        expect(rect(mode).right, lessThanOrEqualTo(switchRect.right));
+        expect(rect(mode).bottom, lessThanOrEqualTo(switchRect.bottom));
+        _expectFitsUnclipped(tester, find.text(label), segment);
+      }
+      // Wider grid cells have room for the icons again.
+      expect(find.byIcon(Icons.layers), findsOneWidget);
+    });
+  }
+
+  testWidgets('columns: 2 keeps tapping and lighting segments', (tester) async {
+    final changes = <_Mode>[];
+    await tester.pumpWidget(_host(_Harness(changes: changes, columns: 2)));
+    await tester.tap(find.byKey(AeroSegmentedSwitch.segmentKey(_Mode.off)));
+    await tester.pumpAndSettle();
+    expect(changes, [_Mode.off]);
+    expect(_labelColor(tester, 'OFF'), AsfColors.textPrimary);
+    expect(_labelColor(tester, 'BOTH'), AsfColors.textMuted);
+  });
+
+  testWidgets('a short last row keeps equal cell widths', (tester) async {
+    await tester.pumpWidget(
+      _host(
+        AeroSegmentedSwitch<_Mode>(
+          segments: _segments.sublist(0, 3),
+          value: _Mode.both,
+          columns: 2,
+          onChanged: (_) {},
+        ),
+      ),
+    );
+    final both = tester.getRect(
+      find.byKey(AeroSegmentedSwitch.segmentKey(_Mode.both)),
+    );
+    final dots = tester.getRect(
+      find.byKey(AeroSegmentedSwitch.segmentKey(_Mode.dots)),
+    );
+    expect(dots.width, closeTo(both.width, 0.01));
+    expect(dots.left, closeTo(both.left, 0.01));
+    expect(dots.top, greaterThan(both.bottom));
   });
 
   testWidgets('wide segments show their icons', (tester) async {

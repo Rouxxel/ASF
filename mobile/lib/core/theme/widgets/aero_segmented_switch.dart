@@ -5,7 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../tokens.dart';
 
 /// Segmented hardware switch: a recessed smoked-chrome pill housing holding
-/// equal-width keys, exactly one of which is lit (AESTHETIC.md sections 3.B
+/// equal-size keys, exactly one of which is lit (AESTHETIC.md sections 3.B
 /// and 7.E).
 ///
 /// Each segment is a `(value, label, icon)` record. The segment whose value
@@ -13,11 +13,15 @@ import '../tokens.dart';
 /// are recessed dark keys with muted labels. Tapping an inactive segment
 /// calls [onChanged] with its value; tapping the active one does nothing.
 ///
-/// Labels stay on one line and ellipsize when space runs out; a segment
-/// narrower than about 72 dp of content hides its icon to keep room for the
-/// label. Semantics
-/// expose the switch as a radio group ([semanticsLabel] names the group)
-/// with one checked radio per segment.
+/// By default all segments sit in one row. With [columns] set lower than the
+/// segment count they wrap into a grid of equal cells, filled left to right
+/// and top to bottom, with the same gap between rows and columns.
+///
+/// Labels stay on one line and never ellipsize: icon and label scale down
+/// together to fit their key. A segment narrower than about 72 dp of content
+/// hides its icon to keep room for the label. Semantics expose the switch as
+/// a radio group ([semanticsLabel] names the group) with one checked radio
+/// per segment.
 class AeroSegmentedSwitch<T> extends StatelessWidget {
   const AeroSegmentedSwitch({
     super.key,
@@ -25,7 +29,9 @@ class AeroSegmentedSwitch<T> extends StatelessWidget {
     required this.value,
     required this.onChanged,
     this.semanticsLabel,
-  }) : assert(segments.length > 0, 'segments must not be empty');
+    this.columns,
+  }) : assert(segments.length > 0, 'segments must not be empty'),
+       assert(columns == null || columns > 0, 'columns must be positive');
 
   /// `(value, label, icon)` per segment, laid out left to right.
   final List<(T, String, IconData?)> segments;
@@ -39,6 +45,9 @@ class AeroSegmentedSwitch<T> extends StatelessWidget {
   /// Optional accessible name of the whole group.
   final String? semanticsLabel;
 
+  /// Segments per row. Null (the default) puts every segment in one row.
+  final int? columns;
+
   /// Key of the tappable segment for [value], for tests and callers.
   static Key segmentKey(Object? value) => ValueKey('aero-segment-$value');
 
@@ -47,24 +56,8 @@ class AeroSegmentedSwitch<T> extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final children = <Widget>[];
-    for (var i = 0; i < segments.length; i++) {
-      final (segmentValue, label, icon) = segments[i];
-      if (i > 0) children.add(const SizedBox(width: _gap));
-      children.add(
-        Expanded(
-          child: _Segment(
-            key: segmentKey(segmentValue),
-            label: label,
-            icon: icon,
-            active: segmentValue == value,
-            onTap: () {
-              if (segmentValue != value) onChanged(segmentValue);
-            },
-          ),
-        ),
-      );
-    }
+    final perRow = (columns ?? segments.length).clamp(1, segments.length);
+    final rowCount = (segments.length / perRow).ceil();
 
     return Semantics(
       container: true,
@@ -73,7 +66,9 @@ class AeroSegmentedSwitch<T> extends StatelessWidget {
       explicitChildNodes: true,
       child: DecoratedBox(
         decoration: BoxDecoration(
-          borderRadius: const BorderRadius.all(Radius.circular(999)),
+          borderRadius: BorderRadius.all(
+            Radius.circular(rowCount > 1 ? 22 : 999),
+          ),
           gradient: const LinearGradient(
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
@@ -83,9 +78,53 @@ class AeroSegmentedSwitch<T> extends StatelessWidget {
         ),
         child: Padding(
           padding: const EdgeInsets.all(_inset),
-          child: Row(children: children),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final cellWidth =
+                  (constraints.maxWidth - _gap * (perRow - 1)) / perRow;
+              final showIcons =
+                  cellWidth - _SegmentState.horizontalChrome >=
+                  _SegmentState.minWidthForIcon;
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (var row = 0; row < rowCount; row++) ...[
+                    if (row > 0) const SizedBox(height: _gap),
+                    IntrinsicHeight(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          for (var col = 0; col < perRow; col++) ...[
+                            if (col > 0) const SizedBox(width: _gap),
+                            Expanded(
+                              child: _cell(row * perRow + col, showIcons),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
+                ],
+              );
+            },
+          ),
         ),
       ),
+    );
+  }
+
+  /// Segment [index], or an empty cell that keeps a short last row aligned.
+  Widget _cell(int index, bool showIcon) {
+    if (index >= segments.length) return const SizedBox.shrink();
+    final (segmentValue, label, icon) = segments[index];
+    return _Segment(
+      key: segmentKey(segmentValue),
+      label: label,
+      icon: showIcon ? icon : null,
+      active: segmentValue == value,
+      onTap: () {
+        if (segmentValue != value) onChanged(segmentValue);
+      },
     );
   }
 }
@@ -110,7 +149,11 @@ class _Segment extends StatefulWidget {
 
 class _SegmentState extends State<_Segment> {
   /// Content width below which the icon is hidden.
-  static const double _minWidthForIcon = 72;
+  static const double minWidthForIcon = 72;
+
+  /// Horizontal space a key spends on its border (1 dp) and padding (6 dp)
+  /// on each side.
+  static const double horizontalChrome = 2 * (1 + 6);
 
   bool _pressed = false;
 
@@ -181,30 +224,27 @@ class _SegmentState extends State<_Segment> {
                       horizontal: 6,
                       vertical: 6,
                     ),
-                    child: LayoutBuilder(
-                      builder: (context, constraints) => Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
+                    // Icon and label scale down together instead of
+                    // ellipsizing when the key is too small for them.
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
                         children: [
-                          // Narrow segments drop the icon so the label keeps
-                          // as much room as possible.
-                          if (widget.icon != null &&
-                              constraints.maxWidth >= _minWidthForIcon) ...[
+                          if (widget.icon != null) ...[
                             Icon(widget.icon, size: 16, color: textColor),
                             const SizedBox(width: 4),
                           ],
-                          Flexible(
-                            child: Text(
-                              widget.label,
-                              maxLines: 1,
-                              softWrap: false,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.labelLarge
-                                  ?.copyWith(
-                                    color: textColor,
-                                    fontWeight: FontWeight.w600,
-                                    shadows: AsfShadows.text,
-                                  ),
-                            ),
+                          Text(
+                            widget.label,
+                            maxLines: 1,
+                            softWrap: false,
+                            style: Theme.of(context).textTheme.labelLarge
+                                ?.copyWith(
+                                  color: textColor,
+                                  fontWeight: FontWeight.w600,
+                                  shadows: AsfShadows.text,
+                                ),
                           ),
                         ],
                       ),

@@ -38,7 +38,8 @@ String _windowLabel(TimeWindow window) => switch (window) {
 };
 
 /// Smoked-glass sheet (AESTHETIC.md section 7.E) with a MAP LAYERS
-/// subsection on top (the persisted layer mode, a display preference that
+/// subsection on top (a 2x2 switch for the persisted layer mode, a display
+/// preference that
 /// Reset leaves alone), then the filter controls: a hardware max dB slider,
 /// gel toggle pills for time windows and tags, and a gel Reset button.
 class FilterSheet extends ConsumerWidget {
@@ -120,6 +121,7 @@ class FilterSheet extends ConsumerWidget {
                     AeroSegmentedSwitch<MapLayerMode>(
                       key: layerSwitchKey,
                       semanticsLabel: 'Map layers',
+                      columns: 2,
                       segments: _layerSegments,
                       value: layerMode,
                       onChanged: (value) => ref
