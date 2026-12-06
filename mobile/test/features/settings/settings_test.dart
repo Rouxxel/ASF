@@ -325,4 +325,43 @@ void main() {
       );
     });
   });
+
+  group('map layer mode', () {
+    ProviderContainer newContainer() {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      return container;
+    }
+
+    test('defaults to both', () async {
+      expect(
+        await newContainer().read(mapLayerModeProvider.future),
+        MapLayerMode.both,
+      );
+    });
+
+    test('persists across a new container', () async {
+      final first = newContainer();
+      await first.read(mapLayerModeProvider.future);
+      await first
+          .read(mapLayerModeProvider.notifier)
+          .setMode(MapLayerMode.dots);
+      expect(first.read(mapLayerModeProvider).value, MapLayerMode.dots);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString(SettingsRepository.mapLayerModeKey), 'dots');
+
+      final second = newContainer();
+      expect(await second.read(mapLayerModeProvider.future), MapLayerMode.dots);
+    });
+
+    test('unknown stored value falls back to both', () async {
+      SharedPreferences.setMockInitialValues({
+        SettingsRepository.mapLayerModeKey: 'bogus',
+      });
+      expect(
+        await newContainer().read(mapLayerModeProvider.future),
+        MapLayerMode.both,
+      );
+    });
+  });
 }

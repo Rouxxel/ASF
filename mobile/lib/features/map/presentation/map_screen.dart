@@ -8,17 +8,21 @@ import '../../../core/router/app_router.dart';
 import '../../../core/theme/tokens.dart';
 import '../../../core/theme/widgets/aero_hardware_key.dart';
 import '../../../core/theme/widgets/aero_orb_button.dart';
+import '../../../core/theme/widgets/aero_segmented_switch.dart';
 import '../../../core/theme/widgets/aero_top_bar.dart';
 import '../../../core/theme/widgets/glass_panel.dart';
 import '../../sensing/data/location_service.dart';
+import '../../settings/data/settings_repository.dart';
 import '../../walk/presentation/walk_controller.dart';
 import 'filter_sheet.dart';
+import 'heatmap_blob_layer.dart';
 import 'heatmap_layer.dart';
 import 'map_providers.dart';
 import 'spot_markers_layer.dart';
 
-/// Base map with the user's location, a floating hardware header and the
-/// glass orb dock (a row in portrait, a rail on the right in landscape).
+/// Base map with the user's location, a floating hardware header, a layer
+/// switcher below it and the glass orb dock (a row in portrait, a rail on the
+/// right in landscape).
 class MapScreen extends ConsumerStatefulWidget {
   const MapScreen({super.key});
 
@@ -30,6 +34,9 @@ class MapScreen extends ConsumerStatefulWidget {
 
   /// Key of the orb dock.
   static const Key dockKey = ValueKey('map.dock');
+
+  /// Key of the map layer switcher.
+  static const Key layerSwitchKey = ValueKey('map.layerSwitch');
 
   @override
   ConsumerState<MapScreen> createState() => _MapScreenState();
@@ -116,11 +123,13 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     );
   }
 
-  /// Center key and attribution above a horizontal dock.
+  /// Layer switcher at the top, then center key and attribution above a
+  /// horizontal dock.
   Widget _buildPortraitControls() => Column(
-    mainAxisAlignment: MainAxisAlignment.end,
     crossAxisAlignment: CrossAxisAlignment.end,
     children: [
+      const Center(child: _LayerSwitch()),
+      const Spacer(),
       _CenterKey(onPressed: _locate),
       const SizedBox(height: _gap),
       const _Attribution(),
@@ -129,15 +138,16 @@ class _MapScreenState extends ConsumerState<MapScreen> {
     ],
   );
 
-  /// Center key and attribution in the bottom right corner of the map area,
-  /// left of a vertical rail.
+  /// Layer switcher at the top of the map area, center key and attribution
+  /// in its bottom right corner, all left of a vertical rail.
   Widget _buildLandscapeControls() => Row(
     children: [
       Expanded(
         child: Column(
-          mainAxisAlignment: MainAxisAlignment.end,
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
+            const Center(child: _LayerSwitch()),
+            const Spacer(),
             _CenterKey(onPressed: _locate),
             const SizedBox(height: _gap),
             const _Attribution(),
@@ -150,12 +160,18 @@ class _MapScreenState extends ConsumerState<MapScreen> {
   );
 
   /// Map layers, bottom to top. Add or swap one entry per feature.
-  List<Widget> _buildLayers() => [
-    _buildTileLayer(),
-    const HeatmapLayer(),
-    const SpotMarkersLayer(),
-    _buildLocationLayer(),
-  ];
+  List<Widget> _buildLayers() {
+    final mode = ref.watch(mapLayerModeProvider).value ?? defaultMapLayerMode;
+    final blobs = mode == MapLayerMode.both || mode == MapLayerMode.heatmap;
+    final dots = mode == MapLayerMode.both || mode == MapLayerMode.dots;
+    return [
+      _buildTileLayer(),
+      if (blobs) const HeatmapBlobLayer(),
+      if (dots) const HeatmapLayer(),
+      const SpotMarkersLayer(),
+      _buildLocationLayer(),
+    ];
+  }
 
   Widget _buildTileLayer() => TileLayer(
     urlTemplate: osmTileUrlTemplate,
@@ -213,6 +229,37 @@ class _MapStatusLed extends ConsumerWidget {
         active: false,
       ),
     };
+  }
+}
+
+/// Four-way switch choosing which reading layers the map draws; the choice
+/// is persisted in settings.
+class _LayerSwitch extends ConsumerWidget {
+  const _LayerSwitch();
+
+  static const double _maxWidth = 360;
+
+  static const _segments = <(MapLayerMode, String, IconData?)>[
+    (MapLayerMode.both, 'BOTH', Icons.layers),
+    (MapLayerMode.heatmap, 'HEATMAP', Icons.blur_on),
+    (MapLayerMode.dots, 'DOTS', Icons.scatter_plot),
+    (MapLayerMode.off, 'OFF', Icons.layers_clear),
+  ];
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final mode = ref.watch(mapLayerModeProvider).value ?? defaultMapLayerMode;
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: _maxWidth),
+      child: AeroSegmentedSwitch<MapLayerMode>(
+        key: MapScreen.layerSwitchKey,
+        semanticsLabel: 'Map layers',
+        segments: _segments,
+        value: mode,
+        onChanged: (value) =>
+            ref.read(mapLayerModeProvider.notifier).setMode(value),
+      ),
+    );
   }
 }
 

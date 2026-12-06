@@ -3,6 +3,7 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:latlong2/latlong.dart';
 
+import '../../../core/theme/tokens.dart';
 import '../../sensing/domain/paired_reading.dart';
 import '../data/readings_query.dart';
 import '../domain/db_color_scale.dart';
@@ -26,6 +27,12 @@ class HeatmapPainter extends CustomPainter {
 
   /// Fill opacity of the circles.
   static const double opacity = 0.55;
+
+  /// Width of the dark halo ring around each circle, in logical pixels.
+  static const double haloWidth = 1.5;
+
+  /// Opacity of the dark halo ring.
+  static const double haloOpacity = 0.45;
 
   /// Projects [cells] through [camera]; the circle radius is half the cell
   /// width on screen.
@@ -61,15 +68,25 @@ class HeatmapPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final screen = Offset.zero & size;
+    final visible = [
+      for (final c in circles)
+        if (screen.inflate(c.radius + haloWidth).contains(c.center)) c,
+    ];
+    // All halos first, so a neighbouring dot's fill is never darkened by
+    // another dot's halo; the ring only shows around the outside.
+    final halo = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = haloWidth
+      ..color = AsfColors.obsidianVoid.withValues(alpha: haloOpacity);
+    for (final c in visible) {
+      canvas.drawCircle(c.center, c.radius + haloWidth / 2, halo);
+    }
     final paint = Paint()..style = PaintingStyle.fill;
-    var drawn = 0;
-    for (final c in circles) {
-      if (!screen.inflate(c.radius).contains(c.center)) continue;
+    for (final c in visible) {
       paint.color = c.color.withValues(alpha: opacity);
       canvas.drawCircle(c.center, c.radius, paint);
-      drawn++;
     }
-    drawnCount = drawn;
+    drawnCount = visible.length;
   }
 
   @override
