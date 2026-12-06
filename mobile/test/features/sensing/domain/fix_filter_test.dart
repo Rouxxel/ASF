@@ -142,6 +142,69 @@ void main() {
       expect(gate.check(_fix(8, 0)).accepted, isTrue);
       expect(gate.check(_fix(40, 0)).accepted, isFalse);
     });
+
+    test('recovers from a bad first fix after 3 agreeing rejections', () {
+      final gate = SpeedGate();
+      expect(gate.check(_fix(500, 0)).accepted, isTrue);
+      final results = [
+        for (var i = 1; i <= 6; i++)
+          gate.check(_fix(1.4 * i, 0, seconds: i.toDouble())),
+      ];
+      expect(results.map((r) => r.accepted), [
+        false,
+        false,
+        true,
+        true,
+        true,
+        true,
+      ]);
+      // Measured across the agreeing fixes, not from the bad reference.
+      expect(results[2].impliedSpeedMps, closeTo(1.4, 0.01));
+      expect(gate.reference!.timestamp, _t0.add(const Duration(seconds: 6)));
+    });
+
+    test('rejected fixes that disagree with each other stay rejected', () {
+      final gate = SpeedGate();
+      gate.check(_fix(0, 0));
+      expect(gate.check(_fix(100, 0, seconds: 1)).accepted, isFalse);
+      expect(gate.check(_fix(-100, 0, seconds: 2)).accepted, isFalse);
+      expect(gate.check(_fix(0, 100, seconds: 3)).accepted, isFalse);
+      expect(gate.check(_fix(100, 100, seconds: 4)).accepted, isFalse);
+      expect(gate.reference!.timestamp, _t0);
+      expect(gate.check(_fix(2, 0, seconds: 5)).accepted, isTrue);
+    });
+
+    test('recovery uses the latest 3 rejections, skipping an older spike', () {
+      final gate = SpeedGate();
+      gate.check(_fix(0, 0));
+      expect(gate.check(_fix(-200, 0, seconds: 1)).accepted, isFalse);
+      expect(gate.check(_fix(300, 0, seconds: 2)).accepted, isFalse);
+      expect(gate.check(_fix(301, 0, seconds: 3)).accepted, isFalse);
+      final recovered = gate.check(_fix(302, 0, seconds: 4));
+      expect(recovered.accepted, isTrue);
+      expect(recovered.impliedSpeedMps, closeTo(1, 0.01));
+    });
+
+    test('a fix more than 30 s after the last accepted one is accepted', () {
+      final gate = SpeedGate();
+      gate.check(_fix(0, 0));
+      expect(gate.check(_fix(500, 0, seconds: 29)).accepted, isFalse);
+      final late = gate.check(_fix(1000, 0, seconds: 31));
+      expect(late.accepted, isTrue);
+      expect(late.impliedSpeedMps, closeTo(1000 / 31, 0.1));
+      expect(gate.reference!.timestamp, _t0.add(const Duration(seconds: 31)));
+      expect(gate.check(_fix(1001, 0, seconds: 32)).accepted, isTrue);
+    });
+
+    test('reset also forgets pending rejections', () {
+      final gate = SpeedGate();
+      gate.check(_fix(0, 0));
+      gate.check(_fix(300, 0, seconds: 1));
+      gate.check(_fix(301, 0, seconds: 2));
+      gate.reset();
+      gate.check(_fix(0, 0, seconds: 3));
+      expect(gate.check(_fix(302, 0, seconds: 4)).accepted, isFalse);
+    });
   });
 
   group('StationaryFilter', () {

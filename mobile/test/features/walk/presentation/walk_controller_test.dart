@@ -12,6 +12,7 @@ import 'package:mobile/features/sensing/data/audio_level_service.dart';
 import 'package:mobile/features/sensing/data/audio_providers.dart';
 import 'package:mobile/features/sensing/data/location_providers.dart';
 import 'package:mobile/features/sensing/data/location_service.dart';
+import 'package:mobile/features/sensing/data/motion_service.dart';
 import 'package:mobile/features/walk/data/reading_repository.dart';
 import 'package:mobile/features/walk/data/walk_providers.dart';
 import 'package:mobile/features/walk/data/walk_repository.dart';
@@ -100,6 +101,7 @@ void main() {
   late FakeBattery battery;
   late ProviderContainer container;
   late DateTime now;
+  late double northM;
 
   ProviderContainer makeContainer({
     bool permissionsGranted = true,
@@ -118,6 +120,7 @@ void main() {
           FakePermissions(granted: permissionsGranted),
         ),
         walkClockProvider.overrideWithValue(() => now),
+        motionServiceProvider.overrideWithValue(FakeMotionService()),
       ],
     );
   }
@@ -128,6 +131,7 @@ void main() {
     location = FakeLocationSource();
     battery = FakeBattery();
     now = DateTime(2025, 3, 4, 10);
+    northM = 0;
     container = makeContainer();
   });
 
@@ -139,14 +143,22 @@ void main() {
   void emitAudio(double dbValue) =>
       audio.controller.add(DbSample(timestamp: DateTime.now(), db: dbValue));
 
-  void emitFix(double accuracy, {double lat = 40.0}) => location.controller.add(
-    LocationFix(
-      latitude: lat,
-      longitude: -3.0,
-      accuracyMeters: accuracy,
-      timestamp: now,
-    ),
-  );
+  /// Emits a fix stamped [now]. [speed] is a Doppler speed with a valid
+  /// accuracy.
+  void emitFix(double accuracy, {double lat = 40.0, double? speed}) =>
+      location.controller.add(
+        LocationFix(
+          latitude: lat,
+          longitude: -3.0,
+          accuracyMeters: accuracy,
+          timestamp: now,
+          speedMps: speed,
+          speedAccuracyMps: speed == null ? null : 0.5,
+        ),
+      );
+
+  /// Latitude [m] meters north of 40.0.
+  double north(double m) => 40.0 + m / 111195.0;
 
   WalkState read() => container.read(walkControllerProvider);
   WalkController controller() =>
@@ -220,7 +232,9 @@ void main() {
     emitAudio(50);
     emitFix(5, lat: 40.0);
     await elapse(tester, kLogInterval);
-    emitFix(5, lat: 40.001);
+    // 11 m in 3 s: an ordinary walking step for the speed gate.
+    now = now.add(kLogInterval);
+    emitFix(5, lat: 40.0001);
     await elapse(tester, kLogInterval);
     expect(read().saved, 2);
     final id = read().sessionId!;
@@ -230,7 +244,7 @@ void main() {
     expect(closed, isNotNull);
     expect(closed!.id, id);
     expect(closed.endedAt, now);
-    expect(closed.distanceMeters, closeTo(111.2, 1));
+    expect(closed.distanceMeters, closeTo(11.1, 0.5));
     expect(closed.avgDb, closeTo(50, 0.01));
     expect(read().status, WalkStatus.idle);
     expect(read().sessionId, isNull);
@@ -425,6 +439,201 @@ void main() {
       controller().resume();
       expect(read().status, WalkStatus.running);
       expect(read().pausedDuration, Duration.zero);
+      container.dispose();
+    });
+  });
+
+  group('vehicle speed', () {
+    /// Emits one fix per second for [seconds] s, moving north at [speed]
+    /// m/s. With [doppler] the fixes also report that Doppler speed.
+    Future<void> walkFixes(
+      WidgetTester tester, {
+      required int seconds,
+      double speed = 1.4,
+      bool doppler = true,
+    }) async {
+      for (var i = 0; i < seconds; i++) {
+        now = now.add(const Duration(seconds: 1));
+        northM += speed;
+        emitFix(5, lat: north(northM), speed: doppler ? speed : null);
+        await tester.pump();
+      }
+    }
+
+    Future<void> startWalk(WidgetTester tester) async {
+      await controller().start();
+      await tester.pump();
+      emitAudio(50);
+      emitFix(5, lat: north(northM), speed: 1.4);
+      await tester.pump();
+    }
+
+    testWidgets('fixes at 1.4 m/s keep the walk running', (tester) async {
+      await startWalk(tester);
+      for (var i = 0; i < 3; i++) {
+        await walkFixes(tester, seconds: 3);
+        await elapse(tester, kLogInterval);
+      }
+      expect(read().status, WalkStatus.running);
+      expect(read().saved, 3);
+      expect(read().rejected, 0);
+      container.dispose();
+    });
+
+    testWidgets('a 12 m/s Doppler fix pauses at once and saves nothing', (
+      tester,
+    ) async {
+      await startWalk(tester);
+      final id = read().sessionId!;
+      await walkFixes(tester, seconds: 1);
+      expect(read().status, WalkStatus.running);
+
+      now = now.add(const Duration(seconds: 1));
+      emitFix(5, lat: north(northM + 1.4), speed: 12);
+      await tester.pump();
+      expect(read().status, WalkStatus.pausedVehicle);
+      expect(read().isPausedForVehicle, isTrue);
+      expect(read().isActive, isTrue);
+      expect(read().pausedAt, now);
+      expect(read().sessionId, id);
+      final frozen = read().elapsedAt(now);
+
+      await elapse(tester, const Duration(seconds: 9));
+      now = now.add(const Duration(seconds: 9));
+      expect(read().saved, 0);
+      expect(read().rejected, 0);
+      expect(read().elapsedAt(now), frozen);
+      container.dispose();
+    });
+
+    testWidgets('implied speed is used when there is no Doppler speed', (
+      tester,
+    ) async {
+      await startWalk(tester);
+      await walkFixes(tester, seconds: 2, doppler: false);
+      expect(read().status, WalkStatus.running);
+      await walkFixes(tester, seconds: 1, speed: 10, doppler: false);
+      expect(read().status, WalkStatus.pausedVehicle);
+      container.dispose();
+    });
+
+    testWidgets('20 s at walking speed resumes the same session', (
+      tester,
+    ) async {
+      await startWalk(tester);
+      final id = read().sessionId!;
+      await walkFixes(tester, seconds: 2, speed: 12);
+      expect(read().status, WalkStatus.pausedVehicle);
+      final pausedAt = read().pausedAt!;
+
+      // Still fast for a while, then walking: the first slow fix starts
+      // the 20 s run.
+      await walkFixes(tester, seconds: 5, speed: 12);
+      await walkFixes(tester, seconds: 20);
+      expect(read().status, WalkStatus.pausedVehicle);
+      await walkFixes(tester, seconds: 1);
+      expect(read().status, WalkStatus.running);
+      expect(read().sessionId, id);
+      expect(read().pausedAt, isNull);
+      expect(read().pausedDuration, now.difference(pausedAt));
+
+      await elapse(tester, kLogInterval);
+      expect(read().saved, 1);
+      container.dispose();
+    });
+
+    testWidgets('a fast or rejected fix restarts the 20 s run', (tester) async {
+      await startWalk(tester);
+      await walkFixes(tester, seconds: 1, speed: 12);
+      expect(read().status, WalkStatus.pausedVehicle);
+
+      await walkFixes(tester, seconds: 15);
+      await walkFixes(tester, seconds: 1, speed: 9);
+      await walkFixes(tester, seconds: 15);
+      expect(read().status, WalkStatus.pausedVehicle);
+
+      // A 300 m jump is rejected by the speed gate.
+      now = now.add(const Duration(seconds: 1));
+      emitFix(5, lat: north(northM + 300), speed: 1.4);
+      await tester.pump();
+      await walkFixes(tester, seconds: 15);
+      expect(read().status, WalkStatus.pausedVehicle);
+      await walkFixes(tester, seconds: 6);
+      expect(read().status, WalkStatus.running);
+      container.dispose();
+    });
+
+    testWidgets('a lone position spike is rejected, not a vehicle', (
+      tester,
+    ) async {
+      await startWalk(tester);
+      await walkFixes(tester, seconds: 2, doppler: false);
+
+      // 60 m away one second later, with a walking Doppler speed.
+      now = now.add(const Duration(seconds: 1));
+      emitFix(5, lat: north(northM + 60), speed: 1.4);
+      await tester.pump();
+      expect(read().status, WalkStatus.running);
+      await elapse(tester, kLogInterval);
+      expect(read().saved, 0);
+      expect(read().rejected, 1, reason: 'gate rejections count');
+
+      await walkFixes(tester, seconds: 3, doppler: false);
+      expect(read().status, WalkStatus.running);
+      await elapse(tester, kLogInterval);
+      expect(read().saved, 1);
+      container.dispose();
+    });
+
+    testWidgets('PAUSE switches a vehicle pause to a manual pause', (
+      tester,
+    ) async {
+      await startWalk(tester);
+      await walkFixes(tester, seconds: 1, speed: 12);
+      final pausedAt = read().pausedAt;
+      expect(read().status, WalkStatus.pausedVehicle);
+
+      now = now.add(const Duration(seconds: 5));
+      controller().pause();
+      expect(read().status, WalkStatus.paused);
+      expect(read().pausedAt, pausedAt);
+
+      // Walking speed no longer resumes a manual pause.
+      await walkFixes(tester, seconds: 25);
+      expect(read().status, WalkStatus.paused);
+      controller().resume();
+      expect(read().status, WalkStatus.running);
+      expect(read().pausedDuration, now.difference(pausedAt!));
+      container.dispose();
+    });
+
+    testWidgets('STOP closes the session from a vehicle pause', (tester) async {
+      await startWalk(tester);
+      final id = read().sessionId!;
+      await walkFixes(tester, seconds: 1, speed: 12);
+      expect(read().status, WalkStatus.pausedVehicle);
+      final pausedAt = read().pausedAt!;
+      now = now.add(const Duration(seconds: 10));
+
+      final closed = await tester.runAsync(
+        () => controller().stop().timeout(const Duration(seconds: 2)),
+      );
+      expect(closed?.id, id);
+      expect(read().status, WalkStatus.idle);
+      expect(read().pausedDuration, now.difference(pausedAt));
+    });
+
+    testWidgets('low battery during a vehicle pause resumes paused', (
+      tester,
+    ) async {
+      await startWalk(tester);
+      await walkFixes(tester, seconds: 1, speed: 12);
+      battery.controller.add(14);
+      await tester.pump();
+      expect(read().status, WalkStatus.pausedVehicle);
+
+      await walkFixes(tester, seconds: 21);
+      expect(read().status, WalkStatus.pausedLowBattery);
       container.dispose();
     });
   });
