@@ -2,11 +2,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/tokens.dart';
+import '../../../core/theme/widgets/aero_segmented_switch.dart';
 import '../../../core/theme/widgets/aero_slider.dart';
 import '../../../core/theme/widgets/aero_toggle.dart';
 import '../../../core/theme/widgets/gel_button.dart';
 import '../../../core/theme/widgets/glass_panel.dart';
 import '../../../core/theme/widgets/led_readout.dart';
+import '../../settings/data/settings_repository.dart';
 import '../../spots/domain/spot_tag.dart';
 import '../domain/map_filter.dart';
 import 'filter_providers.dart';
@@ -35,19 +37,35 @@ String _windowLabel(TimeWindow window) => switch (window) {
   TimeWindow.night => 'Night',
 };
 
-/// Filter controls on a smoked-glass sheet (AESTHETIC.md section 7.E):
-/// a hardware max dB slider, gel toggle pills for time windows and tags,
-/// and a gel Reset button.
+/// Smoked-glass sheet (AESTHETIC.md section 7.E) with a MAP LAYERS
+/// subsection on top (the persisted layer mode, a display preference that
+/// Reset leaves alone), then the filter controls: a hardware max dB slider,
+/// gel toggle pills for time windows and tags, and a gel Reset button.
 class FilterSheet extends ConsumerWidget {
   const FilterSheet({super.key});
 
   /// Widest the sheet grows on tablets and in landscape.
   static const double maxWidth = 560;
 
+  /// Key of the map layer switch.
+  static const Key layerSwitchKey = ValueKey('filter-map-layers');
+
+  /// Key of the divider between the map layers and the filters.
+  static const Key layerDividerKey = ValueKey('filter-map-layers-divider');
+
+  static const _layerSegments = <(MapLayerMode, String, IconData?)>[
+    (MapLayerMode.both, 'BOTH', Icons.layers),
+    (MapLayerMode.heatmap, 'HEATMAP', Icons.blur_on),
+    (MapLayerMode.dots, 'DOTS', Icons.scatter_plot),
+    (MapLayerMode.off, 'OFF', Icons.layers_clear),
+  ];
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final filter = ref.watch(mapFilterProvider);
     final notifier = ref.read(mapFilterProvider.notifier);
+    final layerMode =
+        ref.watch(mapLayerModeProvider).value ?? defaultMapLayerMode;
     final text = Theme.of(context).textTheme;
     final limit = filter.maxDb;
     final limitLabel = limit == null ? 'Off' : '${limit.round()} dB';
@@ -97,6 +115,23 @@ class FilterSheet extends ConsumerWidget {
                       ),
                     ),
                     const SizedBox(height: 14),
+                    sectionLabel('MAP LAYERS'),
+                    const SizedBox(height: 8),
+                    AeroSegmentedSwitch<MapLayerMode>(
+                      key: layerSwitchKey,
+                      semanticsLabel: 'Map layers',
+                      segments: _layerSegments,
+                      value: layerMode,
+                      onChanged: (value) => ref
+                          .read(mapLayerModeProvider.notifier)
+                          .setMode(value),
+                    ),
+                    const Divider(
+                      key: layerDividerKey,
+                      height: 28,
+                      thickness: 1,
+                      color: AsfColors.crimsonHairline,
+                    ),
                     Row(
                       children: [
                         Expanded(child: sectionLabel('Max loudness')),

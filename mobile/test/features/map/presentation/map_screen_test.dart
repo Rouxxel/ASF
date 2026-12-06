@@ -290,22 +290,14 @@ void main() {
 
   void expectNoOverlap(WidgetTester tester) {
     final dock = tester.getRect(find.byKey(MapScreen.dockKey));
+    final topBar = tester.getRect(find.byType(AeroTopBar));
     for (final key in [MapScreen.attributionKey, MapScreen.centerKeyKey]) {
       final rect = tester.getRect(find.byKey(key));
       expect(rect.overlaps(dock), isFalse, reason: '$key overlaps the dock');
-    }
-    final layerSwitch = tester.getRect(find.byKey(MapScreen.layerSwitchKey));
-    final topBar = tester.getRect(find.byType(AeroTopBar));
-    for (final (name, rect) in [
-      ('top bar', topBar),
-      ('dock', dock),
-      ('attribution', tester.getRect(find.byKey(MapScreen.attributionKey))),
-      ('center key', tester.getRect(find.byKey(MapScreen.centerKeyKey))),
-    ]) {
       expect(
-        rect.overlaps(layerSwitch),
+        rect.overlaps(topBar),
         isFalse,
-        reason: 'layer switch overlaps the $name',
+        reason: '$key overlaps the top bar',
       );
     }
     final screen = Offset.zero & tester.view.physicalSize;
@@ -313,7 +305,6 @@ void main() {
       find.byKey(MapScreen.dockKey),
       find.byKey(MapScreen.attributionKey),
       find.byKey(MapScreen.centerKeyKey),
-      find.byKey(MapScreen.layerSwitchKey),
     ]) {
       final rect = tester.getRect(finder);
       expect(screen.contains(rect.topLeft), isTrue);
@@ -390,25 +381,25 @@ void main() {
         await pumpMap(tester, layerMode: mode);
         expectLayers(mode);
         expect(find.byKey(const ValueKey('location-marker')), findsOneWidget);
-        final toggle = tester.widget<AeroSegmentedSwitch<MapLayerMode>>(
-          find.byKey(MapScreen.layerSwitchKey),
-        );
-        expect(toggle.value, mode);
       });
     }
 
-    testWidgets('shows the four labelled segments', (tester) async {
+    testWidgets('the map shows no layer switch', (tester) async {
       await pumpMap(tester);
+      expect(find.byType(AeroSegmentedSwitch<MapLayerMode>), findsNothing);
       for (final label in ['BOTH', 'HEATMAP', 'DOTS', 'OFF']) {
-        expect(find.text(label), findsOneWidget);
+        expect(find.text(label), findsNothing);
       }
     });
 
-    testWidgets('tapping a segment switches the layers', (tester) async {
+    testWidgets('the Filters sheet switches the layers live', (tester) async {
       tester.view.physicalSize = const Size(800, 1600);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       await pumpMap(tester);
+      await tester.tap(find.byKey(const ValueKey('action-Filters')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(FilterSheet.layerSwitchKey), findsOneWidget);
       for (final mode in [
         MapLayerMode.off,
         MapLayerMode.dots,
@@ -417,45 +408,11 @@ void main() {
       ]) {
         await tester.tap(find.byKey(AeroSegmentedSwitch.segmentKey(mode)));
         await tester.pump();
+        // The map behind the sheet stays built and follows the mode.
         expectLayers(mode);
       }
     });
-
-    testWidgets('portrait: sits below the top bar', (tester) async {
-      await pumpAt(tester, const Size(320, 640));
-      expect(tester.takeException(), isNull);
-      final layerSwitch = tester.getRect(find.byKey(MapScreen.layerSwitchKey));
-      expect(
-        layerSwitch.top,
-        greaterThanOrEqualTo(tester.getRect(find.byType(AeroTopBar)).bottom),
-      );
-      expect(
-        layerSwitch.bottom,
-        lessThanOrEqualTo(
-          tester.getRect(find.byKey(MapScreen.centerKeyKey)).top,
-        ),
-      );
-    });
-
-    testWidgets('landscape: stays left of the rail, above the attribution', (
-      tester,
-    ) async {
-      await pumpAt(tester, const Size(640, 320));
-      expect(tester.takeException(), isNull);
-      final layerSwitch = tester.getRect(find.byKey(MapScreen.layerSwitchKey));
-      expect(
-        layerSwitch.right,
-        lessThanOrEqualTo(tester.getRect(find.byKey(MapScreen.dockKey)).left),
-      );
-      expect(
-        layerSwitch.bottom,
-        lessThanOrEqualTo(
-          tester.getRect(find.byKey(MapScreen.attributionKey)).top,
-        ),
-      );
-    });
   });
-
   group('live location', () {
     LatLng markerPoint(WidgetTester tester) {
       final layer = tester.widget<MarkerLayer>(
@@ -595,6 +552,29 @@ void main() {
       await tester.pumpAndSettle();
       expect(source.listening, isFalse);
       GoRouter.of(tester.element(find.text('page ${AppRoutes.walk}'))).pop();
+      await tester.pumpAndSettle();
+      expect(source.listening, isTrue);
+      expect(source.listens, 2);
+    });
+
+    testWidgets('the stream stops while the Filters sheet is open', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(800, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final source = FakeMapLocationSource();
+      await pumpMap(tester, source: source);
+      expect(source.listening, isTrue);
+      await tester.tap(find.byKey(const ValueKey('action-Filters')));
+      await tester.pumpAndSettle();
+      expect(source.listening, isFalse);
+      await tester.tap(
+        find.byKey(AeroSegmentedSwitch.segmentKey(MapLayerMode.dots)),
+      );
+      await tester.pump();
+      expect(source.listening, isFalse);
+      Navigator.of(tester.element(find.byType(FilterSheet))).pop();
       await tester.pumpAndSettle();
       expect(source.listening, isTrue);
       expect(source.listens, 2);
