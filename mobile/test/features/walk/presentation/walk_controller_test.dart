@@ -244,6 +244,154 @@ void main() {
     expect(read().sessionId, isNull);
   });
 
+  group('pause and resume', () {
+    late CountingWalkRepository walks;
+
+    setUp(() {
+      container.dispose();
+      walks = CountingWalkRepository(database);
+      container = makeContainer(walkRepository: walks);
+    });
+
+    testWidgets('no readings are saved while paused; resume saves again', (
+      tester,
+    ) async {
+      await controller().start();
+      await tester.pump();
+      final id = read().sessionId!;
+      emitAudio(50);
+      emitFix(5);
+      await elapse(tester, kLogInterval);
+      expect(read().saved, 1);
+
+      controller().pause();
+      expect(read().status, WalkStatus.paused);
+      expect(read().isPaused, isTrue);
+      expect(read().isActive, isTrue);
+      emitAudio(60);
+      emitFix(5);
+      await elapse(tester, const Duration(seconds: 9));
+      expect(read().saved, 1);
+      expect(read().rejected, 0);
+      expect(read().sessionId, id);
+
+      controller().resume();
+      expect(read().status, WalkStatus.running);
+      await elapse(tester, kLogInterval);
+      expect(read().saved, 2);
+      expect(read().sessionId, id);
+      expect(walks.closes, 0);
+      container.dispose();
+    });
+
+    testWidgets('elapsed time excludes the paused interval', (tester) async {
+      final start = now;
+      await controller().start();
+      await tester.pump();
+      expect(read().elapsedAt(now), Duration.zero);
+
+      now = start.add(const Duration(seconds: 60));
+      controller().pause();
+      now = start.add(const Duration(seconds: 180));
+      expect(read().elapsedAt(now), const Duration(seconds: 60));
+
+      controller().resume();
+      expect(read().pausedDuration, const Duration(seconds: 120));
+      expect(read().pausedAt, isNull);
+      now = start.add(const Duration(seconds: 210));
+      expect(read().elapsedAt(now), const Duration(seconds: 90));
+
+      controller().pause();
+      now = start.add(const Duration(seconds: 240));
+      controller().resume();
+      now = start.add(const Duration(seconds: 250));
+      expect(read().pausedDuration, const Duration(seconds: 150));
+      expect(read().elapsedAt(now), const Duration(seconds: 100));
+      container.dispose();
+    });
+
+    testWidgets('stop from paused closes the session once', (tester) async {
+      final start = now;
+      await controller().start();
+      await tester.pump();
+      final id = read().sessionId!;
+      now = start.add(const Duration(seconds: 30));
+      controller().pause();
+      now = start.add(const Duration(seconds: 50));
+
+      final results = await tester.runAsync(
+        () =>
+            Future.wait([controller().stop(), controller().stop()])
+                .timeout(const Duration(seconds: 2)),
+      );
+
+      final closed = results!.whereType<db.WalkSession>().toList();
+      expect(closed.map((s) => s.id), [id]);
+      expect(closed.single.endedAt, now);
+      expect(walks.closes, 1);
+      expect(read().status, WalkStatus.idle);
+      expect(read().isActive, isFalse);
+      expect(read().sessionId, isNull);
+      expect(read().pausedDuration, const Duration(seconds: 20));
+    });
+
+    testWidgets('a manual pause is not lifted by the battery', (tester) async {
+      await controller().start();
+      await tester.pump();
+
+      controller().pause();
+      battery.controller.add(14);
+      await tester.pump();
+      expect(read().status, WalkStatus.paused);
+      battery.controller.add(16);
+      await tester.pump();
+      expect(read().status, WalkStatus.paused);
+
+      battery.controller.add(14);
+      await tester.pump();
+      controller().resume();
+      expect(read().status, WalkStatus.pausedLowBattery);
+
+      battery.controller.add(16);
+      await tester.pump();
+      expect(read().status, WalkStatus.running);
+      container.dispose();
+    });
+
+    testWidgets('pause works from the low battery pause', (tester) async {
+      await controller().start();
+      await tester.pump();
+      battery.controller.add(14);
+      await tester.pump();
+      expect(read().status, WalkStatus.pausedLowBattery);
+
+      controller().pause();
+      expect(read().status, WalkStatus.paused);
+      battery.controller.add(16);
+      await tester.pump();
+      controller().resume();
+      expect(read().status, WalkStatus.running);
+      container.dispose();
+    });
+
+    test('pause and resume do nothing without a walk', () {
+      controller().pause();
+      expect(read().status, WalkStatus.idle);
+      controller().resume();
+      expect(read().status, WalkStatus.idle);
+      expect(read().pausedAt, isNull);
+    });
+
+    testWidgets('resume does nothing while running', (tester) async {
+      await controller().start();
+      await tester.pump();
+      controller().resume();
+      expect(read().status, WalkStatus.running);
+      expect(read().pausedDuration, Duration.zero);
+      container.dispose();
+    });
+  });
+
   group('stop with a microphone that is slow to release', () {
     late HangingAudioSource hanging;
     late CountingWalkRepository walks;
