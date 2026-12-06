@@ -12,6 +12,7 @@ import 'package:mobile/core/theme/widgets/aero_rotary_knob.dart';
 import 'package:mobile/core/theme/widgets/aero_spectrum_visualizer.dart';
 import 'package:mobile/core/theme/widgets/aero_toggle.dart';
 import 'package:mobile/core/theme/widgets/aero_top_bar.dart';
+import 'package:mobile/features/sensing/data/audio_providers.dart';
 import 'package:mobile/features/sensing/data/visualizer_providers.dart';
 import 'package:mobile/features/sensing/domain/rolling_db_window.dart';
 import 'package:mobile/features/sensing/presentation/live_meter.dart';
@@ -81,6 +82,7 @@ Future<(FakeWalkController, ProviderContainer)> pumpWalk(
   WalkState initial = const WalkState(),
   DateTime Function()? clock,
   DbStats? stats,
+  double? nowDb,
   Size size = const Size(400, 800),
   double textScale = 1,
 }) async {
@@ -96,6 +98,10 @@ Future<(FakeWalkController, ProviderContainer)> pumpWalk(
       liveDbStatsProvider.overrideWith(
         (ref) =>
             stats == null ? const Stream<DbStats>.empty() : Stream.value(stats),
+      ),
+      liveNowDbProvider.overrideWith(
+        (ref) =>
+            nowDb == null ? const Stream<double?>.empty() : Stream.value(nowDb),
       ),
       spectrumBandsProvider.overrideWith(_FakeSpectrum.new),
       levelHistoryProvider.overrideWith(_FakeHistory.new),
@@ -268,6 +274,52 @@ void main() {
     expect(vfdLevelColor(80), AsfColors.crimsonPulse);
   });
 
+  testWidgets('NOW shows the instant level next to LEQ with the same color '
+      'rule', (tester) async {
+    await pumpWalk(
+      tester,
+      stats: const DbStats(leq: 84.6, min: 40.2, max: 91.4),
+      nowDb: 38.2,
+    );
+    expect(find.text('NOW'), findsOneWidget);
+    expect(find.text('LEQ'), findsOneWidget);
+    expect(find.text('38'), findsOneWidget);
+    expect(find.text('85'), findsOneWidget);
+    final now = tester.widget<AeroLcdDisplay>(
+      find.widgetWithText(AeroLcdDisplay, 'NOW'),
+    );
+    expect(now.glowColor, vfdLevelColor(38.2));
+    expect(now.glowColor, AsfColors.phosphorEmerald);
+    final nowRect = tester.getRect(find.widgetWithText(AeroLcdDisplay, 'NOW'));
+    final leqRect = tester.getRect(find.widgetWithText(AeroLcdDisplay, 'LEQ'));
+    expect(
+      nowRect.right <= leqRect.left || nowRect.bottom <= leqRect.top,
+      isTrue,
+      reason: 'NOW sits beside or above LEQ',
+    );
+  });
+
+  testWidgets('NOW and LEQ show -- while idle', (tester) async {
+    await pumpWalk(tester);
+    final now = tester.widget<AeroLcdDisplay>(
+      find.widgetWithText(AeroLcdDisplay, 'NOW'),
+    );
+    final leq = tester.widget<AeroLcdDisplay>(
+      find.widgetWithText(AeroLcdDisplay, 'LEQ'),
+    );
+    expect(now.value, DeckVfdReadout.placeholder);
+    expect(leq.value, DeckVfdReadout.placeholder);
+    expect(now.glowColor, AsfColors.textMuted);
+  });
+
+  testWidgets('NOW shows -- before any sound energy', (tester) async {
+    await pumpWalk(tester, nowDb: double.negativeInfinity);
+    final now = tester.widget<AeroLcdDisplay>(
+      find.widgetWithText(AeroLcdDisplay, 'NOW'),
+    );
+    expect(now.value, DeckVfdReadout.placeholder);
+  });
+
   testWidgets('shows a message when the walk failed', (tester) async {
     await pumpWalk(
       tester,
@@ -411,6 +463,7 @@ void main() {
           size: size,
           textScale: 1.3,
           stats: const DbStats(leq: 62.4, min: 48, max: 103),
+          nowDb: 103.4,
           clock: () => DateTime(2026, 1, 1, 12, 34, 56),
           initial: active
               ? WalkState(

@@ -40,6 +40,7 @@ class AeroCarRadioDeck extends StatelessWidget {
     required this.onCalibrationChanged,
     required this.onCalibrationReset,
     required this.stats,
+    this.nowDb,
     required this.elapsed,
     required this.active,
     required this.paused,
@@ -60,6 +61,9 @@ class AeroCarRadioDeck extends StatelessWidget {
 
   /// Latest windowed levels, or null before the first sample.
   final DbStats? stats;
+
+  /// Instant level in dB, or null while idle (shown as `--`).
+  final double? nowDb;
 
   /// Session timer text, e.g. `00:12:31`.
   final String elapsed;
@@ -100,7 +104,11 @@ class AeroCarRadioDeck extends StatelessWidget {
         builder: (context, constraints) {
           final wide = constraints.maxWidth >= wideBreakpoint;
           final knob = _knob(wide ? 120 : 100);
-          final readout = DeckVfdReadout(stats: stats, elapsed: elapsed);
+          final readout = DeckVfdReadout(
+            stats: stats,
+            nowDb: nowDb,
+            elapsed: elapsed,
+          );
           if (wide) {
             return Row(
               children: [
@@ -200,32 +208,67 @@ class AeroCarRadioDeck extends StatelessWidget {
   }
 }
 
-/// VFD readout well of the deck: large `LEQ` numerals colored by level,
-/// `MIN / MAX` and the session timer.
+/// VFD readout well of the deck: large `NOW` and `LEQ` numerals colored by
+/// level, `MIN / MAX` and the session timer. `NOW` and `LEQ` share a row
+/// when the well is at least [sideBySideWidth] wide and stack otherwise.
 class DeckVfdReadout extends StatelessWidget {
-  const DeckVfdReadout({super.key, required this.stats, required this.elapsed});
+  const DeckVfdReadout({
+    super.key,
+    required this.stats,
+    required this.elapsed,
+    this.nowDb,
+  });
 
   /// Shown in place of a value before the first sample arrives.
   static const String placeholder = '--';
 
+  /// Narrowest well that shows `NOW` and `LEQ` side by side.
+  static const double sideBySideWidth = 240;
+
   final DbStats? stats;
   final String elapsed;
 
+  /// Instant level in dB; null or non-finite shows [placeholder].
+  final double? nowDb;
+
   static String _format(double db) => db.round().toString();
+
+  static Widget _level(String label, double? db) {
+    final valid = db != null && db.isFinite;
+    return AeroLcdDisplay(
+      label: label,
+      value: valid ? _format(db) : placeholder,
+      unit: 'dB',
+      glowColor: valid ? vfdLevelColor(db) : AsfColors.textMuted,
+      valueFontSize: 40,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final s = stats;
+    final now = _level('NOW', nowDb);
+    final leq = _level('LEQ', s?.leq);
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        AeroLcdDisplay(
-          label: 'LEQ',
-          value: s == null ? placeholder : _format(s.leq),
-          unit: 'dB',
-          glowColor: s == null ? AsfColors.textMuted : vfdLevelColor(s.leq),
-          valueFontSize: 40,
+        LayoutBuilder(
+          builder: (context, constraints) {
+            if (constraints.maxWidth >= sideBySideWidth) {
+              return Row(
+                children: [
+                  Expanded(child: now),
+                  const SizedBox(width: 6),
+                  Expanded(child: leq),
+                ],
+              );
+            }
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [now, const SizedBox(height: 6), leq],
+            );
+          },
         ),
         const SizedBox(height: 6),
         AeroLcdDisplay(

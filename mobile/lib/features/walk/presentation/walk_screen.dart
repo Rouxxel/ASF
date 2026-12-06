@@ -9,6 +9,7 @@ import '../../../core/theme/widgets/aero_lcd_display.dart';
 import '../../../core/theme/widgets/aero_spectrum_visualizer.dart';
 import '../../../core/theme/widgets/aero_toggle.dart';
 import '../../../core/theme/widgets/aero_top_bar.dart';
+import '../../sensing/data/audio_providers.dart';
 import '../../sensing/data/visualizer_providers.dart';
 import '../../sensing/presentation/live_meter.dart';
 import '../../settings/data/settings_repository.dart';
@@ -163,6 +164,7 @@ class _Deck extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final controller = ref.read(walkControllerProvider.notifier);
     final stats = ref.watch(liveDbStatsProvider).asData?.value;
+    final nowDb = ref.watch(liveNowDbProvider).asData?.value;
     final offset =
         ref.watch(micCalibrationOffsetProvider).value ??
         defaultMicCalibrationOffsetDb;
@@ -177,6 +179,7 @@ class _Deck extends ConsumerWidget {
         onCalibrationReset: () => setOffset(defaultMicCalibrationOffsetDb),
         onKnobHeld: onKnobHeld,
         stats: stats,
+        nowDb: nowDb,
         elapsed: formatElapsed(
           walk.isActive
               ? walk.elapsedAt(ref.read(walkClockProvider)())
