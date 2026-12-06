@@ -3,90 +3,40 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../../core/theme/asf_theme.dart';
 import '../../../core/theme/tokens.dart';
-import '../../../core/theme/widgets/gel_button.dart';
-import '../../../core/theme/widgets/glass_panel.dart';
-import '../../../core/theme/widgets/led_readout.dart';
+import '../../../core/theme/widgets/aero_background.dart';
+import '../../../core/theme/widgets/aero_lcd_display.dart';
+import '../../../core/theme/widgets/aero_spectrum_visualizer.dart';
+import '../../../core/theme/widgets/aero_toggle.dart';
+import '../../../core/theme/widgets/aero_top_bar.dart';
+import '../../sensing/data/visualizer_providers.dart';
 import '../../sensing/presentation/live_meter.dart';
+import '../../settings/data/settings_repository.dart';
+import 'car_radio_deck.dart';
 import 'status_banner.dart';
 import 'walk_controller.dart';
 
-/// Records a walk: live meter, saved/rejected counts, elapsed time and a
-/// Start/Stop button.
-class WalkScreen extends ConsumerWidget {
+/// Records a walk on a car-radio deck (AESTHETIC.md 7.D): calibration knob,
+/// VFD readout with the session timer, START / PAUSE-RESUME / STOP keys, the
+/// LED visualizer with its SPECTRUM / HISTORY toggle, and SAVED / REJECTED
+/// counters. In landscape the deck is on the left and the visualizer on the
+/// right.
+class WalkScreen extends ConsumerStatefulWidget {
   const WalkScreen({super.key});
 
+  /// Key of the SPECTRUM mode toggle.
+  static const Key spectrumToggleKey = ValueKey('walk.visualizer.spectrum');
+
+  /// Key of the HISTORY mode toggle.
+  static const Key historyToggleKey = ValueKey('walk.visualizer.history');
+
+  /// Widest the portrait column grows.
+  static const double _maxContentWidth = 640;
+
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final walk = ref.watch(walkControllerProvider);
-    final controller = ref.read(walkControllerProvider.notifier);
-    final error = walk.error;
+  ConsumerState<WalkScreen> createState() => _WalkScreenState();
 
-    return Scaffold(
-      appBar: AppBar(title: const Text('Walk')),
-      body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              StatusBanner(walk: walk),
-              GlassPanel(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const LiveMeter(),
-                    const SizedBox(height: 16),
-                    _ElapsedTime(
-                      startedAt: walk.startedAt,
-                      running: walk.isActive,
-                    ),
-                    const SizedBox(height: 16),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: LedReadout(
-                            label: 'SAVED',
-                            value: '${walk.saved}',
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: LedReadout(
-                            label: 'REJECTED',
-                            value: '${walk.rejected}',
-                            color: AsfColors.accent,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              if (error != null) ...[
-                const SizedBox(height: 16),
-                Text(
-                  _errorMessage(error),
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: AsfColors.accent),
-                ),
-              ],
-              const SizedBox(height: 24),
-              Center(
-                child: GelButton(
-                  onPressed: walk.isActive ? controller.stop : controller.start,
-                  child: Text(walk.isActive ? 'Stop' : 'Start'),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  static String _errorMessage(WalkError error) => switch (error) {
+  static String errorMessage(WalkError error) => switch (error) {
     WalkError.microphoneUnavailable => 'The microphone is unavailable.',
     WalkError.locationUnavailable => 'Could not get your location.',
     WalkError.permissionDenied =>
@@ -95,19 +45,262 @@ class WalkScreen extends ConsumerWidget {
   };
 }
 
-/// Elapsed walk time as HH:MM:SS, refreshed every second while [running].
-/// Time comes from [walkClockProvider], so tests can control it.
-class _ElapsedTime extends ConsumerStatefulWidget {
-  const _ElapsedTime({required this.startedAt, required this.running});
+class _WalkScreenState extends ConsumerState<WalkScreen> {
+  /// True while a pointer is down on the knob. Scrolling is locked then, so
+  /// a vertical knob drag turns the knob instead of scrolling the page.
+  bool _knobHeld = false;
 
-  final DateTime? startedAt;
-  final bool running;
+  void _setKnobHeld(bool held) {
+    if (_knobHeld != held) setState(() => _knobHeld = held);
+  }
 
   @override
-  ConsumerState<_ElapsedTime> createState() => _ElapsedTimeState();
+  Widget build(BuildContext context) {
+    final walk = ref.watch(walkControllerProvider);
+    final physics = _knobHeld ? const NeverScrollableScrollPhysics() : null;
+
+    final deck = _Deck(walk: walk, onKnobHeld: _setKnobHeld);
+    final error = walk.error;
+    final controls = <Widget>[
+      StatusBanner(walk: walk),
+      deck,
+      if (error != null) ...[
+        const SizedBox(height: 12),
+        Text(
+          WalkScreen.errorMessage(error),
+          textAlign: TextAlign.center,
+          style: const TextStyle(
+            color: AsfColors.crimsonPulse,
+            fontWeight: FontWeight.w600,
+            shadows: AsfShadows.text,
+          ),
+        ),
+      ],
+    ];
+    final counters = _Counters(saved: walk.saved, rejected: walk.rejected);
+
+    return Scaffold(
+      appBar: AeroTopBar(title: 'Walk receiver', status: _statusLed(walk)),
+      body: AeroBackground(
+        child: SafeArea(
+          top: false,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final landscape = constraints.maxWidth > constraints.maxHeight;
+              if (landscape) {
+                return Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(
+                        child: SingleChildScrollView(
+                          physics: physics,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              ...controls,
+                              const SizedBox(height: 12),
+                              counters,
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(child: _VisualizerPanel(walk: walk)),
+                    ],
+                  ),
+                );
+              }
+              return SingleChildScrollView(
+                physics: physics,
+                padding: const EdgeInsets.all(12),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(
+                      maxWidth: WalkScreen._maxContentWidth,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        ...controls,
+                        const SizedBox(height: 12),
+                        _VisualizerPanel(walk: walk, height: 150),
+                        const SizedBox(height: 12),
+                        counters,
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
+  static Widget _statusLed(WalkState walk) {
+    if (walk.isPaused || walk.status == WalkStatus.pausedLowBattery) {
+      return const AeroStatusLed(label: 'PAUSED', color: AsfColors.amberPeak);
+    }
+    if (walk.status == WalkStatus.running) {
+      return const AeroStatusLed(label: 'MIC LIVE');
+    }
+    return const AeroStatusLed(label: 'MIC OFF', active: false);
+  }
 }
 
-class _ElapsedTimeState extends ConsumerState<_ElapsedTime> {
+/// The faceplate bound to the walk controller, the live stats and the
+/// calibration setting. Rebuilds every second while the timer runs.
+class _Deck extends ConsumerWidget {
+  const _Deck({required this.walk, required this.onKnobHeld});
+
+  final WalkState walk;
+  final ValueChanged<bool> onKnobHeld;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final controller = ref.read(walkControllerProvider.notifier);
+    final stats = ref.watch(liveDbStatsProvider).asData?.value;
+    final offset =
+        ref.watch(micCalibrationOffsetProvider).value ??
+        defaultMicCalibrationOffsetDb;
+    void setOffset(double value) =>
+        ref.read(micCalibrationOffsetProvider.notifier).setOffset(value);
+
+    return _SecondTicker(
+      running: walk.isActive && !walk.isPaused,
+      builder: (context) => AeroCarRadioDeck(
+        calibrationOffset: offset,
+        onCalibrationChanged: setOffset,
+        onCalibrationReset: () => setOffset(defaultMicCalibrationOffsetDb),
+        onKnobHeld: onKnobHeld,
+        stats: stats,
+        elapsed: formatElapsed(
+          walk.isActive
+              ? walk.elapsedAt(ref.read(walkClockProvider)())
+              : Duration.zero,
+        ),
+        active: walk.isActive,
+        paused: walk.isPaused,
+        onStart: controller.start,
+        onPauseResume: walk.isPaused ? controller.resume : controller.pause,
+        onStop: controller.stop,
+      ),
+    );
+  }
+}
+
+/// LED visualizer on a faceplate with the SPECTRUM / HISTORY toggle. The
+/// mode comes from Settings; the matching data provider feeds the columns.
+/// Shows the idle pattern unless the walk is running.
+///
+/// With [height] the visualizer has that height; without it the panel fills
+/// the available height (landscape).
+class _VisualizerPanel extends ConsumerWidget {
+  const _VisualizerPanel({required this.walk, this.height});
+
+  final WalkState walk;
+  final double? height;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final mode =
+        ref.watch(visualizerModeProvider).value ?? defaultVisualizerMode;
+    final levels = switch (mode) {
+      VisualizerMode.spectrum => ref.watch(spectrumBandsProvider),
+      VisualizerMode.levelHistory => ref.watch(levelHistoryProvider),
+    };
+    void setMode(VisualizerMode next) =>
+        ref.read(visualizerModeProvider.notifier).setMode(next);
+
+    final visualizer = AeroSpectrumVisualizer(
+      levels: levels,
+      idle: walk.status != WalkStatus.running,
+    );
+    final h = height;
+    return DeckFaceplate(
+      child: Column(
+        mainAxisSize: h == null ? MainAxisSize.max : MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              AeroToggle(
+                key: WalkScreen.spectrumToggleKey,
+                value: mode == VisualizerMode.spectrum,
+                label: 'SPECTRUM',
+                icon: Icons.equalizer,
+                onChanged: (_) => setMode(VisualizerMode.spectrum),
+              ),
+              AeroToggle(
+                key: WalkScreen.historyToggleKey,
+                value: mode == VisualizerMode.levelHistory,
+                label: 'HISTORY',
+                icon: Icons.show_chart,
+                onChanged: (_) => setMode(VisualizerMode.levelHistory),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          if (h == null)
+            Expanded(child: visualizer)
+          else
+            SizedBox(height: h, child: visualizer),
+        ],
+      ),
+    );
+  }
+}
+
+/// SAVED (emerald) and REJECTED (crimson) LCD counters.
+class _Counters extends StatelessWidget {
+  const _Counters({required this.saved, required this.rejected});
+
+  final int saved;
+  final int rejected;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Expanded(
+          child: AeroLcdDisplay(
+            label: 'SAVED',
+            value: '$saved',
+            glowColor: AsfColors.phosphorEmerald,
+            valueFontSize: 22,
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: AeroLcdDisplay(
+            label: 'REJECTED',
+            value: '$rejected',
+            glowColor: AsfColors.crimsonPulse,
+            valueFontSize: 22,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Calls [builder] again every second while [running].
+class _SecondTicker extends StatefulWidget {
+  const _SecondTicker({required this.running, required this.builder});
+
+  final bool running;
+  final WidgetBuilder builder;
+
+  @override
+  State<_SecondTicker> createState() => _SecondTickerState();
+}
+
+class _SecondTickerState extends State<_SecondTicker> {
   Timer? _timer;
 
   @override
@@ -117,7 +310,7 @@ class _ElapsedTimeState extends ConsumerState<_ElapsedTime> {
   }
 
   @override
-  void didUpdateWidget(_ElapsedTime oldWidget) {
+  void didUpdateWidget(_SecondTicker oldWidget) {
     super.didUpdateWidget(oldWidget);
     _syncTimer();
   }
@@ -129,7 +322,7 @@ class _ElapsedTimeState extends ConsumerState<_ElapsedTime> {
   }
 
   void _syncTimer() {
-    if (widget.running && widget.startedAt != null) {
+    if (widget.running) {
       _timer ??= Timer.periodic(
         const Duration(seconds: 1),
         (_) => setState(() {}),
@@ -141,21 +334,7 @@ class _ElapsedTimeState extends ConsumerState<_ElapsedTime> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    final startedAt = widget.startedAt;
-    final elapsed = widget.running && startedAt != null
-        ? ref.read(walkClockProvider)().difference(startedAt)
-        : Duration.zero;
-    return Text(
-      formatElapsed(elapsed),
-      style: const TextStyle(
-        fontFamily: asfMonoFamily,
-        fontSize: 24,
-        fontWeight: FontWeight.w600,
-        color: AsfColors.text,
-      ),
-    );
-  }
+  Widget build(BuildContext context) => widget.builder(context);
 }
 
 /// Formats [d] as HH:MM:SS; negative durations show as zero.
