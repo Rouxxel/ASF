@@ -251,4 +251,132 @@ void main() {
       });
     }
   });
+
+  group('leading key sizing', () {
+    /// Housing area of the bar: the bar minus the 1 px bottom hairline.
+    Rect housingRect(WidgetTester tester) {
+      final bar = tester.getRect(find.byType(AeroTopBar));
+      return Rect.fromLTRB(bar.left, bar.top, bar.right, bar.bottom - 1);
+    }
+
+    void expectSquareKey(WidgetTester tester, Key key, String title) {
+      final housing = housingRect(tester);
+      final rect = tester.getRect(find.byKey(key));
+      expect(rect.width, moreOrLessEquals(rect.height), reason: 'square');
+      expect(rect.height, lessThan(housing.height));
+      expect(rect.top - housing.top, greaterThanOrEqualTo(8));
+      expect(housing.bottom - rect.bottom, greaterThanOrEqualTo(8));
+      expect(rect.left - housing.left, moreOrLessEquals(12));
+      final titleRect = tester.getRect(find.text(title));
+      expect(rect.center.dy, moreOrLessEquals(titleRect.center.dy, epsilon: 1));
+      expect(titleRect.left, greaterThanOrEqualTo(rect.right));
+    }
+
+    for (final size in [_portrait, _landscape]) {
+      final label = '${size.width.toInt()}x${size.height.toInt()}';
+
+      testWidgets('badge is a square inside the bar at $label', (tester) async {
+        _setSurface(tester, size);
+        await tester.pumpWidget(
+          _app(
+            _screen(
+              title: 'Map radar',
+              status: const AeroStatusLed(label: 'GPS LOCK'),
+            ),
+            textScale: 1.3,
+          ),
+        );
+        expectSquareKey(tester, AeroTopBar.badgeKey, 'MAP RADAR');
+        final badge = find.byKey(AeroTopBar.badgeKey);
+        expect(
+          find.descendant(of: badge, matching: find.byType(ClipOval)),
+          findsNothing,
+        );
+        final image = tester.widget<Image>(
+          find.descendant(of: badge, matching: find.byType(Image)),
+        );
+        expect(image.fit, BoxFit.contain);
+        final imageRect = tester.getRect(
+          find.descendant(of: badge, matching: find.byType(Image)),
+        );
+        expect(imageRect.width, moreOrLessEquals(imageRect.height));
+      });
+
+      testWidgets('back key is a square inside the bar at $label', (
+        tester,
+      ) async {
+        _setSurface(tester, size);
+        await tester.pumpWidget(_app(_screen(title: 'Map radar')));
+        final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+        navigator.push(
+          MaterialPageRoute<void>(
+            builder: (_) => _screen(
+              title: 'Settings',
+              status: const AeroStatusLed(label: 'MIC LIVE'),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expectSquareKey(tester, AeroTopBar.backKeyKey, 'SETTINGS');
+      });
+    }
+
+    testWidgets('title stays centered beside the badge at 320 dp', (
+      tester,
+    ) async {
+      _setSurface(tester, _portrait);
+      await tester.pumpWidget(_app(_screen(title: 'Walk'), textScale: 1.3));
+      final bar = tester.getRect(find.byType(AeroTopBar));
+      final title = tester.getRect(find.text('WALK'));
+      final badge = tester.getRect(find.byKey(AeroTopBar.badgeKey));
+      expect(title.center.dx, moreOrLessEquals(bar.center.dx, epsilon: 1));
+      expect(title.left, greaterThanOrEqualTo(badge.right));
+    });
+
+    testWidgets('title does not overlap the badge or status pill at 320 dp', (
+      tester,
+    ) async {
+      _setSurface(tester, _portrait);
+      await tester.pumpWidget(
+        _app(
+          _screen(
+            title: 'Map radar',
+            status: const AeroStatusLed(label: 'GPS LOCK'),
+          ),
+          textScale: 1.3,
+        ),
+      );
+      final title = tester.getRect(find.text('MAP RADAR'));
+      final badge = tester.getRect(find.byKey(AeroTopBar.badgeKey));
+      final status = tester.getRect(find.byType(AeroStatusLed));
+      expect(title.left, greaterThanOrEqualTo(badge.right));
+      expect(title.right, lessThanOrEqualTo(status.left));
+      expect(status.center.dy, moreOrLessEquals(title.center.dy, epsilon: 1));
+      final housing = housingRect(tester);
+      expect(status.top - housing.top, greaterThanOrEqualTo(8));
+      expect(housing.bottom - status.bottom, greaterThanOrEqualTo(8));
+    });
+
+    testWidgets('a long title never overlaps the back key or status', (
+      tester,
+    ) async {
+      _setSurface(tester, _portrait);
+      await tester.pumpWidget(_app(_screen(title: 'Map radar')));
+      final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+      navigator.push(
+        MaterialPageRoute<void>(
+          builder: (_) => _screen(
+            title: 'Spot detail with a long name',
+            status: const AeroStatusLed(label: 'MIC LIVE 72.4 dB'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final title = tester.getRect(find.text('SPOT DETAIL WITH A LONG NAME'));
+      final back = tester.getRect(find.byKey(AeroTopBar.backKeyKey));
+      final status = tester.getRect(find.byType(AeroStatusLed));
+      expect(title.left, greaterThanOrEqualTo(back.right));
+      expect(title.right, lessThanOrEqualTo(status.left));
+    });
+  });
 }
