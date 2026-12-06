@@ -29,6 +29,17 @@ class ListSource implements AudioLevelSource {
   Stream<DbSample> samples() => controller.stream;
 }
 
+/// Source that opens a new stream on every start.
+class RestartableSource implements AudioLevelSource {
+  StreamController<DbSample> controller = StreamController<DbSample>();
+
+  @override
+  Stream<DbSample> samples() {
+    controller = StreamController<DbSample>();
+    return controller.stream;
+  }
+}
+
 /// Fake platform sample stream. Its cancel can be made to never complete,
 /// like the microphone plugin on some Android devices.
 class FakePlatform {
@@ -265,6 +276,201 @@ void main() {
         expect(stats.leq, closeTo(93.30899869919435, 1e-9));
         expect(stats.min, closeTo(93.30899869919435, 1e-9));
       }
+      await service.dispose();
+    });
+  });
+
+  group('NOW level', () {
+    double tenLog10(double x) => 10 * math.log(x) / math.ln10;
+
+    test('Fast weighting: seeds, then follows the 125 ms formula', () {
+      final meter = FastLevelMeter();
+      expect(meter.level, isNull);
+      expect(meter.add(t0, 60), closeTo(60, 1e-9));
+
+      final next = meter.add(
+        t0.add(const Duration(milliseconds: 50)),
+        80,
+        duration: const Duration(milliseconds: 25),
+      );
+      final decay = math.exp(-0.025 / 0.125);
+      expect(next, closeTo(tenLog10(1e6 * decay + 1e8 * (1 - decay)), 1e-9));
+
+      meter.reset();
+      expect(meter.level, isNull);
+      expect(meter.add(t0, double.negativeInfinity), double.negativeInfinity);
+    });
+
+    test('a snap drops at least 20 dB within 0.5 s while LEQ stays '
+        'elevated', () async {
+      final source = ListSource();
+      final service = AudioLevelService(
+        source: source,
+        permissions: GrantedPermissions(),
+      );
+      final now = <double?>[];
+      final stats = <DbStats>[];
+      service.nowDb.listen(now.add);
+      service.stats.listen(stats.add);
+      await service.start();
+
+      const frame = Duration(milliseconds: 50);
+      var t = t0;
+      void add(double db) {
+        t = t.add(frame);
+        source.controller.add(DbSample(timestamp: t, db: db));
+      }
+
+      for (var i = 0; i < 20; i++) {
+        add(40);
+      }
+      add(90);
+      final snapAt = t;
+      for (var i = 0; i < 10; i++) {
+        add(double.negativeInfinity);
+      }
+      await pumpEventQueue();
+
+      expect(now, hasLength(31));
+      expect(now[19], closeTo(40, 1e-9));
+      final peak = now[20]!;
+      expect(peak, greaterThan(80));
+      final after = now.last!;
+      expect(t.difference(snapAt), const Duration(milliseconds: 500));
+      expect(90 - after, greaterThanOrEqualTo(20));
+      // Pure Fast decay: 10 * log10(e^-4) = -17.37 dB over 0.5 s.
+      expect(peak - after, closeTo(4 * 10 / math.ln10, 1e-9));
+      expect(stats.last.leq, greaterThan(70));
+      await service.dispose();
+    });
+
+    test('uses the frame length when frames share a timestamp', () async {
+      final platform = FakePlatform();
+      final service = AudioLevelService(
+        source: PcmAudioLevelSource(
+          PcmFrameSource(
+            open: platform.open,
+            clock: () => t0,
+            requestedSampleRate: 16000,
+          ),
+        ),
+        permissions: GrantedPermissions(),
+      );
+      final now = <double?>[];
+      service.nowDb.listen(now.add);
+      await service.start();
+
+      // 800 samples at 16 kHz are 50 ms each.
+      platform.controller!.add(sine(800));
+      for (var i = 0; i < 10; i++) {
+        platform.controller!.add(List.filled(800, 0.0));
+      }
+      await pumpEventQueue();
+
+      expect(now.first, closeTo(90.30899869919435, 1e-9));
+      expect(now.first! - now.last!, closeTo(4 * 10 / math.ln10, 1e-9));
+      await service.dispose();
+    });
+
+    test('the calibration offset applies to NOW', () async {
+      Future<List<double?>> run(double offset) async {
+        final source = ListSource();
+        final service = AudioLevelService(
+          source: source,
+          permissions: GrantedPermissions(),
+          calibrationOffsetDb: offset,
+        );
+        final now = <double?>[];
+        service.nowDb.listen(now.add);
+        await service.start();
+        const levels = [42.0, 70.0, 55.0, 48.0];
+        for (var i = 0; i < levels.length; i++) {
+          source.controller.add(
+            DbSample(
+              timestamp: t0.add(Duration(milliseconds: 40 * i)),
+              db: levels[i],
+            ),
+          );
+        }
+        await pumpEventQueue();
+        await service.dispose();
+        return now;
+      }
+
+      final base = await run(0);
+      final shifted = await run(3);
+      // Four levels, then null when dispose stops measuring.
+      expect(base, hasLength(5));
+      expect(base.last, isNull);
+      for (var i = 0; i < 4; i++) {
+        expect(shifted[i]! - base[i]!, closeTo(3, 1e-9));
+      }
+      expect(shifted.first, closeTo(45, 1e-9));
+    });
+
+    test('stop emits null and the next start begins fresh', () async {
+      final source = RestartableSource();
+      final service = AudioLevelService(
+        source: source,
+        permissions: GrantedPermissions(),
+      );
+      final now = <double?>[];
+      service.nowDb.listen(now.add);
+      await service.start();
+      source.controller.add(DbSample(timestamp: t0, db: 90));
+      await pumpEventQueue();
+      await service.stop();
+      expect(now, [90, null]);
+
+      await service.start();
+      source.controller.add(
+        DbSample(timestamp: t0.add(const Duration(milliseconds: 40)), db: 50),
+      );
+      await pumpEventQueue();
+      expect(now.last, closeTo(50, 1e-9));
+      await service.dispose();
+    });
+
+    test('throttleNowDb drops levels inside the interval', () async {
+      final passed = await throttleNowDb(
+        Stream.fromIterable([50.0, 60.0, 70.0, null, 80.0, 90.0]),
+        const Duration(hours: 1),
+      ).toList();
+      expect(passed, [50.0, null, 80.0]);
+
+      final all = await throttleNowDb(
+        Stream.fromIterable([50.0, 60.0]),
+        Duration.zero,
+      ).toList();
+      expect(all, [50.0, 60.0]);
+    });
+
+    test('liveNowDbProvider follows the service stream', () async {
+      final source = ListSource();
+      final service = AudioLevelService(
+        source: source,
+        permissions: GrantedPermissions(),
+      );
+      final c = ProviderContainer(
+        overrides: [
+          audioLevelServiceProvider.overrideWithValue(service),
+          liveNowUpdateIntervalProvider.overrideWithValue(Duration.zero),
+        ],
+      );
+      addTearDown(c.dispose);
+      final values = <double?>[];
+      c.listen(
+        liveNowDbProvider,
+        (_, next) => next.whenData(values.add),
+        fireImmediately: true,
+      );
+      await service.start();
+      source.controller.add(DbSample(timestamp: t0, db: 64));
+      await pumpEventQueue();
+      await service.stop();
+      await pumpEventQueue();
+
+      expect(values, [64, null]);
       await service.dispose();
     });
   });
