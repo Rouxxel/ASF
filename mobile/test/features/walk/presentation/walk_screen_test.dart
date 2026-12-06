@@ -137,6 +137,40 @@ Future<void> tapVisible(WidgetTester tester, Finder finder) async {
 AeroSpectrumVisualizer visualizer(WidgetTester tester) =>
     tester.widget<AeroSpectrumVisualizer>(find.byType(AeroSpectrumVisualizer));
 
+typedef KeyState = ({bool enabled, bool lit});
+
+/// Reads whether the transport key [key] is enabled (semantics) and lit
+/// (its LED strip shows a color instead of the dark off state).
+KeyState keyState(WidgetTester tester, Key key) {
+  final finder = find.byKey(key);
+  final led = tester.widget<AnimatedContainer>(
+    find.descendant(
+      of: finder,
+      matching: find.byKey(const ValueKey('aeroHardwareKeyLed')),
+    ),
+  );
+  final color = (led.decoration! as BoxDecoration).color;
+  final node = tester.getSemantics(finder);
+  return (
+    enabled: isSemantics(isEnabled: true).matches(node, <dynamic, dynamic>{}),
+    lit: color != AsfColors.chromeDark,
+  );
+}
+
+void expectKeys(
+  WidgetTester tester, {
+  required KeyState start,
+  required KeyState pause,
+  required KeyState stop,
+}) {
+  expect(find.text('START'), findsOneWidget);
+  expect(find.text('PAUSE'), findsOneWidget);
+  expect(find.text('STOP'), findsOneWidget);
+  expect(keyState(tester, AeroCarRadioDeck.startKey), start, reason: 'START');
+  expect(keyState(tester, AeroCarRadioDeck.pauseKey), pause, reason: 'PAUSE');
+  expect(keyState(tester, AeroCarRadioDeck.stopKey), stop, reason: 'STOP');
+}
+
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
@@ -153,39 +187,157 @@ void main() {
     expect(led.active, isFalse);
   });
 
-  testWidgets('keys call start, pause, resume and stop', (tester) async {
+  testWidgets('keys follow the latching state table', (tester) async {
+    final semantics = tester.ensureSemantics();
     final (fake, _) = await pumpWalk(
       tester,
       clock: () => DateTime(2026, 1, 1, 12),
     );
-    expect(find.text('START'), findsOneWidget);
-    expect(find.text('PAUSE'), findsNothing);
-    expect(find.text('STOP'), findsNothing);
 
+    // Idle: START enabled and unlit; PAUSE and STOP disabled.
+    expectKeys(
+      tester,
+      start: (enabled: true, lit: false),
+      pause: (enabled: false, lit: false),
+      stop: (enabled: false, lit: false),
+    );
+    await tapVisible(tester, find.byKey(AeroCarRadioDeck.pauseKey));
+    await tapVisible(tester, find.byKey(AeroCarRadioDeck.stopKey));
+    expect(fake.pauses, 0);
+    expect(fake.stops, 0);
+
+    // Running: START latched (lit, inert); PAUSE and STOP enabled.
     await tapVisible(tester, find.byKey(AeroCarRadioDeck.startKey));
     expect(fake.starts, 1);
-    expect(find.text('START'), findsNothing);
-    expect(find.text('PAUSE'), findsOneWidget);
-    expect(find.text('STOP'), findsOneWidget);
     expect(find.text('MIC LIVE'), findsOneWidget);
+    expectKeys(
+      tester,
+      start: (enabled: false, lit: true),
+      pause: (enabled: true, lit: false),
+      stop: (enabled: true, lit: false),
+    );
+    await tester.tap(
+      find.byKey(AeroCarRadioDeck.startKey),
+      warnIfMissed: false,
+    );
+    await tester.pumpAndSettle();
+    expect(fake.starts, 1, reason: 'a latched START is inert');
 
+    // Paused: PAUSE and START both lit.
     await tapVisible(tester, find.byKey(AeroCarRadioDeck.pauseKey));
     expect(fake.pauses, 1);
-    expect(find.text('RESUME'), findsOneWidget);
-    expect(find.text('PAUSE'), findsNothing);
     expect(find.text('PAUSED'), findsOneWidget);
+    expectKeys(
+      tester,
+      start: (enabled: false, lit: true),
+      pause: (enabled: true, lit: true),
+      stop: (enabled: true, lit: false),
+    );
 
+    // PAUSE again resumes and unlatches PAUSE.
     await tapVisible(tester, find.byKey(AeroCarRadioDeck.pauseKey));
     expect(fake.resumes, 1);
-    expect(find.text('PAUSE'), findsOneWidget);
-    expect(find.text('RESUME'), findsNothing);
     expect(find.text('MIC LIVE'), findsOneWidget);
+    expectKeys(
+      tester,
+      start: (enabled: false, lit: true),
+      pause: (enabled: true, lit: false),
+      stop: (enabled: true, lit: false),
+    );
 
+    // STOP from running returns every key to idle.
     await tapVisible(tester, find.byKey(AeroCarRadioDeck.stopKey));
     expect(fake.stops, 1);
-    expect(find.text('START'), findsOneWidget);
-    expect(find.text('STOP'), findsNothing);
+    expectKeys(
+      tester,
+      start: (enabled: true, lit: false),
+      pause: (enabled: false, lit: false),
+      stop: (enabled: false, lit: false),
+    );
+    semantics.dispose();
   });
+
+  testWidgets('STOP from paused returns every key to idle', (tester) async {
+    final semantics = tester.ensureSemantics();
+    final (fake, _) = await pumpWalk(
+      tester,
+      initial: WalkState(
+        status: WalkStatus.paused,
+        sessionId: 1,
+        startedAt: DateTime(2026, 1, 1, 12),
+        pausedAt: DateTime(2026, 1, 1, 12, 5),
+      ),
+      clock: () => DateTime(2026, 1, 1, 12, 10),
+    );
+    expectKeys(
+      tester,
+      start: (enabled: false, lit: true),
+      pause: (enabled: true, lit: true),
+      stop: (enabled: true, lit: false),
+    );
+    await tapVisible(tester, find.byKey(AeroCarRadioDeck.stopKey));
+    expect(fake.stops, 1);
+    expectKeys(
+      tester,
+      start: (enabled: true, lit: false),
+      pause: (enabled: false, lit: false),
+      stop: (enabled: false, lit: false),
+    );
+    semantics.dispose();
+  });
+
+  testWidgets('low-battery pause lights PAUSE and tapping it pauses', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    final (fake, container) = await pumpWalk(
+      tester,
+      initial: WalkState(
+        status: WalkStatus.pausedLowBattery,
+        sessionId: 1,
+        startedAt: DateTime(2026, 1, 1, 12),
+      ),
+      clock: () => DateTime(2026, 1, 1, 12, 10),
+    );
+    expectKeys(
+      tester,
+      start: (enabled: false, lit: true),
+      pause: (enabled: true, lit: true),
+      stop: (enabled: true, lit: false),
+    );
+    await tapVisible(tester, find.byKey(AeroCarRadioDeck.pauseKey));
+    expect(fake.pauses, 1);
+    expect(fake.resumes, 0);
+    expect(container.read(walkControllerProvider).status, WalkStatus.paused);
+    expectKeys(
+      tester,
+      start: (enabled: false, lit: true),
+      pause: (enabled: true, lit: true),
+      stop: (enabled: true, lit: false),
+    );
+    semantics.dispose();
+  });
+
+  for (final size in const [Size(400, 800), Size(800, 400), Size(1000, 1400)]) {
+    testWidgets('keys share one row with equal widths at '
+        '${size.width.toInt()}x${size.height.toInt()}', (tester) async {
+      await pumpWalk(tester, size: size);
+      final rects = [
+        for (final key in const [
+          AeroCarRadioDeck.startKey,
+          AeroCarRadioDeck.pauseKey,
+          AeroCarRadioDeck.stopKey,
+        ])
+          tester.getRect(find.byKey(key)),
+      ];
+      for (final r in rects.skip(1)) {
+        expect(r.width, moreOrLessEquals(rects.first.width));
+        expect(r.top, moreOrLessEquals(rects.first.top));
+      }
+      expect(rects[0].right, lessThanOrEqualTo(rects[1].left));
+      expect(rects[1].right, lessThanOrEqualTo(rects[2].left));
+    });
+  }
 
   testWidgets('shows saved and rejected counts from the controller', (
     tester,
