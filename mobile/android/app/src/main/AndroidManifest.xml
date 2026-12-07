@@ -13,7 +13,7 @@
     <!-- ARCore is optional so the app installs on devices without it. -->
     <uses-feature android:name="android.hardware.camera.ar" android:required="false"/>
     <application
-        android:label="Acoustic Spot Finder"
+        android:label="ASF"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity
