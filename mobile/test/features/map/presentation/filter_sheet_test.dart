@@ -1,8 +1,12 @@
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mobile/core/theme/asf_theme.dart';
+import 'package:mobile/core/theme/tokens.dart';
+import 'package:mobile/core/theme/widgets/aero_hardware_key.dart';
+import 'package:mobile/core/theme/widgets/aero_lcd_display.dart';
 import 'package:mobile/core/theme/widgets/aero_segmented_switch.dart';
 import 'package:mobile/core/theme/widgets/aero_slider.dart';
 import 'package:mobile/core/theme/widgets/aero_toggle.dart';
@@ -14,14 +18,25 @@ import 'package:mobile/features/settings/data/settings_repository.dart';
 import 'package:mobile/features/spots/domain/spot_tag.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+/// Fixed "now" for the date presets: Wednesday 9 Dec 2026, 15:30.
+final _now = DateTime(2026, 12, 9, 15, 30);
+
 Future<ProviderContainer> _pump(
   WidgetTester tester, {
   Size size = const Size(800, 1600),
+  List<Override> overrides = const [],
+  DateTime? now,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
-  final container = ProviderContainer();
+  final clock = now ?? _now;
+  final container = ProviderContainer(
+    overrides: [
+      filterClockProvider.overrideWithValue(() => clock),
+      ...overrides,
+    ],
+  );
   addTearDown(container.dispose);
   await tester.pumpWidget(
     UncontrolledProviderScope(
@@ -88,8 +103,458 @@ const _layerLabels = {
   MapLayerMode.off: 'OFF',
 };
 
+/// Asserts that the label of the toggle with [key] is drawn in full.
+void _expectToggleNotTruncated(WidgetTester tester, Key key) {
+  final text = find.descendant(
+    of: find.byKey(key),
+    matching: find.byType(Text),
+  );
+  final paragraph = tester.renderObject<RenderParagraph>(text);
+  expect(paragraph.didExceedMaxLines, isFalse, reason: '$key');
+  expect(
+    paragraph.size.width,
+    greaterThanOrEqualTo(
+      paragraph.getMaxIntrinsicWidth(double.infinity) - 0.01,
+    ),
+    reason: '$key is cut off',
+  );
+}
+
+/// Value shown by the LCD with [key].
+String _lcdValue(WidgetTester tester, Key key) =>
+    tester.widget<AeroLcdDisplay>(find.byKey(key)).value;
+
+bool _isOn(WidgetTester tester, Key key) =>
+    tester.widget<AeroToggle>(find.byKey(key)).value;
+
+/// Time picker returning queued answers and recording the initial times.
+class _FakeTimePicker {
+  _FakeTimePicker(this.answers);
+
+  final List<TimeOfDay?> answers;
+  final initials = <TimeOfDay>[];
+
+  Future<TimeOfDay?> call(BuildContext context, TimeOfDay initial) async {
+    initials.add(initial);
+    return answers.removeAt(0);
+  }
+}
+
+/// Date range picker returning queued answers and recording its arguments.
+class _FakeDateRangePicker {
+  _FakeDateRangePicker(this.answers);
+
+  final List<DateTimeRange?> answers;
+  final initials = <DateTimeRange?>[];
+  DateTime? firstDate;
+  DateTime? lastDate;
+  DateTime? currentDate;
+
+  Future<DateTimeRange?> call(
+    BuildContext context, {
+    DateTimeRange? initial,
+    required DateTime firstDate,
+    required DateTime lastDate,
+    required DateTime currentDate,
+  }) async {
+    initials.add(initial);
+    this.firstDate = firstDate;
+    this.lastDate = lastDate;
+    this.currentDate = currentDate;
+    return answers.removeAt(0);
+  }
+}
+
+Future<void> _tap(WidgetTester tester, Key key) async {
+  final finder = find.byKey(key);
+  await tester.ensureVisible(finder);
+  await tester.pump();
+  await tester.tap(finder);
+  await tester.pump();
+}
+
+void _timeDateTests() {
+  testWidgets('sections are in order', (tester) async {
+    await _pump(tester);
+    final labels = [
+      'MAP LAYERS',
+      'Max loudness',
+      'TIME OF DAY',
+      'DATE',
+      'MONTHS',
+      'DAYS',
+      'Spot tags',
+    ];
+    final tops = [for (final l in labels) tester.getRect(find.text(l)).top];
+    for (var i = 1; i < tops.length; i++) {
+      expect(tops[i], greaterThan(tops[i - 1]), reason: labels[i]);
+    }
+    expect(
+      tester.getRect(find.byKey(const Key('filter-reset'))).top,
+      greaterThan(tops.last),
+    );
+  });
+
+  group('time of day', () {
+    testWidgets('custom FROM and TO set the range and clear the chips', (
+      tester,
+    ) async {
+      final picker = _FakeTimePicker([
+        const TimeOfDay(hour: 22, minute: 0),
+        const TimeOfDay(hour: 3, minute: 0),
+      ]);
+      final container = await _pump(
+        tester,
+        overrides: [filterTimePickerProvider.overrideWithValue(picker.call)],
+      );
+      expect(find.byKey(FilterSheet.timeFromKey), findsNothing);
+
+      await _tap(tester, const Key('filter-window-night'));
+      expect(container.read(mapFilterProvider).windows, {TimeWindow.night});
+
+      await _tap(tester, FilterSheet.customTimeKey);
+      expect(_isOn(tester, FilterSheet.customTimeKey), isTrue);
+      expect(_isOn(tester, const Key('filter-window-night')), isFalse);
+      expect(container.read(mapFilterProvider).windows, isEmpty);
+      expect(_lcdValue(tester, FilterSheet.timeLcdKey), '--:-- - --:--');
+
+      await _tap(tester, FilterSheet.timeFromKey);
+      expect(container.read(mapFilterProvider).timeRange, isNull);
+      expect(_lcdValue(tester, FilterSheet.timeLcdKey), '22:00 - --:--');
+
+      await _tap(tester, FilterSheet.timeToKey);
+      final filter = container.read(mapFilterProvider);
+      expect(
+        filter.timeRange,
+        TimeOfDayRange(startMinutes: 22 * 60, endMinutes: 3 * 60),
+      );
+      expect(filter.windows, isEmpty);
+      expect(_lcdValue(tester, FilterSheet.timeLcdKey), '22:00 - 03:00');
+      expect(picker.initials, const [
+        TimeOfDay(hour: 0, minute: 0),
+        TimeOfDay(hour: 0, minute: 0),
+      ]);
+      for (final key in [FilterSheet.timeFromKey, FilterSheet.timeToKey]) {
+        expect(tester.widget<AeroHardwareKey>(find.byKey(key)).active, isTrue);
+      }
+    });
+
+    testWidgets('editing one end keeps the other; cancel changes nothing', (
+      tester,
+    ) async {
+      final picker = _FakeTimePicker([
+        null,
+        const TimeOfDay(hour: 6, minute: 45),
+      ]);
+      final container = await _pump(
+        tester,
+        overrides: [filterTimePickerProvider.overrideWithValue(picker.call)],
+      );
+      container
+          .read(mapFilterProvider.notifier)
+          .setTimeRange(TimeOfDayRange(startMinutes: 1320, endMinutes: 180));
+      await tester.pump();
+      expect(_isOn(tester, FilterSheet.customTimeKey), isTrue);
+
+      await _tap(tester, FilterSheet.timeFromKey);
+      expect(
+        container.read(mapFilterProvider).timeRange,
+        TimeOfDayRange(startMinutes: 1320, endMinutes: 180),
+      );
+      await _tap(tester, FilterSheet.timeToKey);
+      expect(
+        container.read(mapFilterProvider).timeRange,
+        TimeOfDayRange(startMinutes: 1320, endMinutes: 6 * 60 + 45),
+      );
+      expect(picker.initials, const [
+        TimeOfDay(hour: 22, minute: 0),
+        TimeOfDay(hour: 3, minute: 0),
+      ]);
+      expect(_lcdValue(tester, FilterSheet.timeLcdKey), '22:00 - 06:45');
+    });
+
+    testWidgets('tapping a chip clears the custom range', (tester) async {
+      final container = await _pump(tester);
+      container
+          .read(mapFilterProvider.notifier)
+          .setTimeRange(TimeOfDayRange(startMinutes: 60, endMinutes: 120));
+      await tester.pump();
+
+      await _tap(tester, const Key('filter-window-morning'));
+      final filter = container.read(mapFilterProvider);
+      expect(filter.timeRange, isNull);
+      expect(filter.windows, {TimeWindow.morning});
+      expect(_isOn(tester, FilterSheet.customTimeKey), isFalse);
+      expect(find.byKey(FilterSheet.timeFromKey), findsNothing);
+      expect(find.byKey(FilterSheet.timeLcdKey), findsNothing);
+    });
+
+    testWidgets('a chip also cancels a half-picked custom range', (
+      tester,
+    ) async {
+      final picker = _FakeTimePicker([const TimeOfDay(hour: 8, minute: 0)]);
+      final container = await _pump(
+        tester,
+        overrides: [filterTimePickerProvider.overrideWithValue(picker.call)],
+      );
+      await _tap(tester, FilterSheet.customTimeKey);
+      await _tap(tester, FilterSheet.timeFromKey);
+      await _tap(tester, const Key('filter-window-evening'));
+      expect(container.read(mapFilterProvider).windows, {TimeWindow.evening});
+      expect(_isOn(tester, FilterSheet.customTimeKey), isFalse);
+      expect(find.byKey(FilterSheet.timeFromKey), findsNothing);
+    });
+
+    testWidgets('switching Custom range off clears the range', (tester) async {
+      final container = await _pump(tester);
+      container
+          .read(mapFilterProvider.notifier)
+          .setTimeRange(TimeOfDayRange(startMinutes: 60, endMinutes: 120));
+      await tester.pump();
+
+      await _tap(tester, FilterSheet.customTimeKey);
+      expect(container.read(mapFilterProvider).timeRange, isNull);
+      expect(_isOn(tester, FilterSheet.customTimeKey), isFalse);
+      expect(find.byKey(FilterSheet.timeFromKey), findsNothing);
+    });
+
+    testWidgets('default picker is the themed 24 h Material picker', (
+      tester,
+    ) async {
+      await _pump(tester);
+      await _tap(tester, FilterSheet.customTimeKey);
+      await _tap(tester, FilterSheet.timeFromKey);
+      await tester.pumpAndSettle();
+      final dialog = find.byType(TimePickerDialog);
+      expect(dialog, findsOneWidget);
+      expect(
+        find.ancestor(of: dialog, matching: find.byType(FilterPickerTheme)),
+        findsOneWidget,
+      );
+      final context = tester.element(dialog);
+      expect(MediaQuery.of(context).alwaysUse24HourFormat, isTrue);
+      final theme = Theme.of(context);
+      expect(theme.colorScheme.primary, AsfColors.crimsonPulse);
+      expect(theme.timePickerTheme.dialHandColor, AsfColors.crimsonPulse);
+      Navigator.of(context).pop();
+      await tester.pumpAndSettle();
+      expect(dialog, findsNothing);
+    });
+  });
+
+  group('date', () {
+    testWidgets('All time is the default', (tester) async {
+      await _pump(tester);
+      expect(
+        _isOn(tester, FilterSheet.datePresetKey(FilterDatePreset.allTime)),
+        isTrue,
+      );
+      expect(_lcdValue(tester, FilterSheet.dateLcdKey), 'ALL TIME');
+    });
+
+    testWidgets('presets set the range relative to the clock', (tester) async {
+      final container = await _pump(tester);
+      final cases = {
+        FilterDatePreset.last7Days: (
+          DateTime(2026, 12, 3),
+          DateTime(2026, 12, 9),
+          '03 Dec 2026 - 09 Dec 2026',
+        ),
+        FilterDatePreset.thisMonth: (
+          DateTime(2026, 12, 1),
+          DateTime(2026, 12, 31),
+          '01 Dec 2026 - 31 Dec 2026',
+        ),
+        FilterDatePreset.thisYear: (
+          DateTime(2026, 1, 1),
+          DateTime(2026, 12, 31),
+          '01 Jan 2026 - 31 Dec 2026',
+        ),
+      };
+      for (final MapEntry(key: preset, value: (from, to, label))
+          in cases.entries) {
+        await _tap(tester, FilterSheet.datePresetKey(preset));
+        final filter = container.read(mapFilterProvider);
+        expect(filter.fromDate, from, reason: preset.name);
+        expect(filter.toDate, to, reason: preset.name);
+        expect(_lcdValue(tester, FilterSheet.dateLcdKey), label);
+        for (final other in FilterDatePreset.values) {
+          expect(
+            _isOn(tester, FilterSheet.datePresetKey(other)),
+            other == preset,
+            reason: '${preset.name} selected, ${other.name} lit?',
+          );
+        }
+      }
+
+      await _tap(tester, FilterSheet.datePresetKey(FilterDatePreset.allTime));
+      final filter = container.read(mapFilterProvider);
+      expect(filter.fromDate, isNull);
+      expect(filter.toDate, isNull);
+      expect(_lcdValue(tester, FilterSheet.dateLcdKey), 'ALL TIME');
+    });
+
+    testWidgets('a preset near a month start reaches into the last month', (
+      tester,
+    ) async {
+      final container = await _pump(tester, now: DateTime(2026, 3, 2, 1));
+      await _tap(tester, FilterSheet.datePresetKey(FilterDatePreset.last7Days));
+      final filter = container.read(mapFilterProvider);
+      expect(filter.fromDate, DateTime(2026, 2, 24));
+      expect(filter.toDate, DateTime(2026, 3, 2));
+    });
+
+    testWidgets('Custom opens the range picker; cancel keeps the range', (
+      tester,
+    ) async {
+      final picker = _FakeDateRangePicker([
+        DateTimeRange(start: DateTime(2026, 3, 2), end: DateTime(2026, 3, 15)),
+        null,
+      ]);
+      final container = await _pump(
+        tester,
+        overrides: [
+          filterDateRangePickerProvider.overrideWithValue(picker.call),
+        ],
+      );
+      final custom = FilterSheet.datePresetKey(FilterDatePreset.custom);
+      await _tap(tester, custom);
+      var filter = container.read(mapFilterProvider);
+      expect(filter.fromDate, DateTime(2026, 3, 2));
+      expect(filter.toDate, DateTime(2026, 3, 15));
+      expect(_isOn(tester, custom), isTrue);
+      expect(
+        _isOn(tester, FilterSheet.datePresetKey(FilterDatePreset.allTime)),
+        isFalse,
+      );
+      expect(
+        _lcdValue(tester, FilterSheet.dateLcdKey),
+        '02 Mar 2026 - 15 Mar 2026',
+      );
+      expect(picker.initials.single, isNull);
+      expect(picker.currentDate, _now);
+      expect(picker.lastDate!.isAfter(_now), isTrue);
+
+      await _tap(tester, custom);
+      filter = container.read(mapFilterProvider);
+      expect(filter.fromDate, DateTime(2026, 3, 2));
+      expect(filter.toDate, DateTime(2026, 3, 15));
+      expect(
+        picker.initials.last,
+        DateTimeRange(start: DateTime(2026, 3, 2), end: DateTime(2026, 3, 15)),
+      );
+    });
+
+    testWidgets('default range picker uses the picker theme', (tester) async {
+      await _pump(tester);
+      await _tap(tester, FilterSheet.datePresetKey(FilterDatePreset.custom));
+      await tester.pumpAndSettle();
+      final dialog = find.byType(DateRangePickerDialog);
+      expect(dialog, findsOneWidget);
+      expect(
+        find.ancestor(of: dialog, matching: find.byType(FilterPickerTheme)),
+        findsOneWidget,
+      );
+      final context = tester.element(dialog);
+      expect(
+        Theme.of(context).datePickerTheme.rangePickerBackgroundColor,
+        AsfColors.obsidianVoid,
+      );
+      Navigator.of(context).pop();
+      await tester.pumpAndSettle();
+      expect(dialog, findsNothing);
+    });
+
+    testWidgets('months form a grid of three per row and toggle', (
+      tester,
+    ) async {
+      final container = await _pump(tester);
+      Rect rect(int month) =>
+          tester.getRect(find.byKey(FilterSheet.monthKey(month)));
+      expect(find.text('Jan'), findsOneWidget);
+      expect(find.text('Dec'), findsOneWidget);
+      for (var month = 1; month <= 12; month++) {
+        final row = (month - 1) ~/ 3;
+        final col = (month - 1) % 3;
+        expect(rect(month).top, closeTo(rect(row * 3 + 1).top, 0.01));
+        expect(rect(month).left, closeTo(rect(col + 1).left, 0.01));
+        if (row > 0) {
+          expect(rect(month).top, greaterThan(rect(month - 3).bottom));
+        }
+      }
+
+      await _tap(tester, FilterSheet.monthKey(1));
+      await _tap(tester, FilterSheet.monthKey(12));
+      expect(container.read(mapFilterProvider).months, {1, 12});
+      expect(_isOn(tester, FilterSheet.monthKey(12)), isTrue);
+      await _tap(tester, FilterSheet.monthKey(1));
+      expect(container.read(mapFilterProvider).months, {12});
+      expect(_isOn(tester, FilterSheet.monthKey(1)), isFalse);
+    });
+
+    testWidgets('DAYS switch sets the kind of day', (tester) async {
+      final container = await _pump(tester);
+      AeroSegmentedSwitch<DayKind?> days() =>
+          tester.widget(find.byKey(FilterSheet.dayKindSwitchKey));
+      expect(days().value, isNull);
+      expect(days().segments.map((s) => s.$2), ['ALL', 'WEEKDAYS', 'WEEKENDS']);
+
+      await _tap(tester, AeroSegmentedSwitch.segmentKey(DayKind.weekends));
+      expect(container.read(mapFilterProvider).dayKind, DayKind.weekends);
+      await _tap(tester, AeroSegmentedSwitch.segmentKey(DayKind.weekdays));
+      expect(container.read(mapFilterProvider).dayKind, DayKind.weekdays);
+      expect(days().value, DayKind.weekdays);
+      await _tap(tester, AeroSegmentedSwitch.segmentKey(null));
+      expect(container.read(mapFilterProvider).dayKind, isNull);
+    });
+  });
+
+  testWidgets('Reset clears time, date, months and days, not the layers', (
+    tester,
+  ) async {
+    final picker = _FakeTimePicker([const TimeOfDay(hour: 9, minute: 0)]);
+    final container = await _pump(
+      tester,
+      overrides: [filterTimePickerProvider.overrideWithValue(picker.call)],
+    );
+    await _tap(tester, AeroSegmentedSwitch.segmentKey(MapLayerMode.off));
+    await _tap(tester, FilterSheet.customTimeKey);
+    await _tap(tester, FilterSheet.timeFromKey);
+    await _tap(tester, FilterSheet.datePresetKey(FilterDatePreset.thisYear));
+    await _tap(tester, FilterSheet.monthKey(6));
+    await _tap(tester, AeroSegmentedSwitch.segmentKey(DayKind.weekends));
+    container
+        .read(mapFilterProvider.notifier)
+        .setTimeRange(TimeOfDayRange(startMinutes: 540, endMinutes: 600));
+    await tester.pump();
+    expect(container.read(mapFilterProvider).isActive, isTrue);
+
+    await _tap(tester, const Key('filter-reset'));
+    expect(container.read(mapFilterProvider), MapFilter());
+    expect(_layerMode(container), MapLayerMode.off);
+    expect(_isOn(tester, FilterSheet.customTimeKey), isFalse);
+    expect(find.byKey(FilterSheet.timeFromKey), findsNothing);
+    expect(
+      _isOn(tester, FilterSheet.datePresetKey(FilterDatePreset.allTime)),
+      isTrue,
+    );
+    expect(_lcdValue(tester, FilterSheet.dateLcdKey), 'ALL TIME');
+    expect(_isOn(tester, FilterSheet.monthKey(6)), isFalse);
+    expect(
+      tester
+          .widget<AeroSegmentedSwitch<DayKind?>>(
+            find.byKey(FilterSheet.dayKindSwitchKey),
+          )
+          .value,
+      isNull,
+    );
+  });
+}
+
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  _timeDateTests();
 
   group('map layers', () {
     testWidgets('a MAP LAYERS subsection sits above the filters', (
@@ -292,7 +757,11 @@ void main() {
       isA<AeroSlider>(),
     );
     expect(find.byType(FilterChip), findsNothing);
-    expect(find.byType(AeroToggle), findsNWidgets(4 + SpotTag.presets.length));
+    // 4 part-of-day pills + Custom range, 5 date presets, 12 months, tags.
+    expect(
+      find.byType(AeroToggle),
+      findsNWidgets(4 + 1 + 5 + 12 + SpotTag.presets.length),
+    );
 
     bool isOn(String key) =>
         tester.widget<AeroToggle>(find.byKey(Key(key))).value;
@@ -339,6 +808,26 @@ void main() {
       }
       await tester.pump();
       expect(tester.takeException(), isNull);
+
+      // Custom time range (replaces the chips), a date range, every month
+      // and a kind of day.
+      notifier
+        ..setTimeRange(TimeOfDayRange(startMinutes: 1320, endMinutes: 180))
+        ..setDateRange(DateTime(2026, 12, 1), DateTime(2026, 12, 31))
+        ..setDayKind(DayKind.weekends);
+      for (var month = 1; month <= 12; month++) {
+        notifier.toggleMonth(month);
+      }
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      expect(find.byKey(FilterSheet.timeFromKey), findsOneWidget);
+      for (var month = 1; month <= 12; month++) {
+        _expectToggleNotTruncated(tester, FilterSheet.monthKey(month));
+      }
+      for (final preset in FilterDatePreset.values) {
+        _expectToggleNotTruncated(tester, FilterSheet.datePresetKey(preset));
+      }
+      _expectToggleNotTruncated(tester, FilterSheet.customTimeKey);
 
       final reset = find.byKey(const Key('filter-reset'));
       await tester.ensureVisible(reset);
