@@ -137,6 +137,75 @@ void main() {
       expect(after.map((r) => r.dbAvg), [55]);
     });
 
+    test(
+      'provider reloads on every saved reading, not only the first',
+      () async {
+        final container = ProviderContainer(
+          overrides: [
+            databaseProvider.overrideWithValue(database),
+            readingsReloadIntervalProvider.overrideWithValue(Duration.zero),
+          ],
+        );
+        addTearDown(container.dispose);
+        final sub = container.listen(
+          readingsInBoundsProvider(bounds),
+          (_, _) {},
+        );
+        addTearDown(sub.close);
+        expect(
+          await container.read(readingsInBoundsProvider(bounds).future),
+          isEmpty,
+        );
+        await repo.insert(reading(1, 1, 55));
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        expect(
+          (await container.read(readingsInBoundsProvider(bounds).future))
+              .map((r) => r.dbAvg),
+          [55],
+        );
+        await repo.insert(reading(2, 2, 65));
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        expect(
+          (await container.read(readingsInBoundsProvider(bounds).future))
+              .map((r) => r.dbAvg),
+          [55, 65],
+        );
+      },
+    );
+
+    test('reloads are throttled but the last write is delivered', () async {
+      const interval = Duration(milliseconds: 300);
+      final container = ProviderContainer(
+        overrides: [
+          databaseProvider.overrideWithValue(database),
+          readingsReloadIntervalProvider.overrideWithValue(interval),
+        ],
+      );
+      addTearDown(container.dispose);
+      final sub = container.listen(readingsInBoundsProvider(bounds), (_, _) {});
+      addTearDown(sub.close);
+      Future<List<double>> current() async => [
+        for (final r in await container.read(
+          readingsInBoundsProvider(bounds).future,
+        ))
+          r.dbAvg,
+      ];
+      expect(await current(), isEmpty);
+
+      // The first write after a quiet period reloads at once.
+      await repo.insert(reading(1, 1, 55));
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(await current(), [55]);
+
+      // Writes inside the interval wait for its end, then reload once.
+      await repo.insert(reading(2, 2, 65));
+      await repo.insert(reading(3, 3, 75));
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(await current(), [55]);
+      await Future<void>.delayed(interval);
+      expect(await current(), [55, 65, 75]);
+    });
+
     test('applies a MapFilter in the same place', () async {
       await repo.insert(reading(5, 5, 50));
       await repo.insert(reading(6, 6, 80));
@@ -221,6 +290,16 @@ void main() {
       );
       await settle(tester);
       expect(currentPainter(tester).circles, hasLength(3));
+
+      // A second write without moving the camera must also show up once the
+      // reload interval has passed.
+      await tester.runAsync(
+        () => ReadingRepository(database).insert(reading(10.001, 20.001, 60)),
+      );
+      await settle(tester);
+      await tester.pump(const Duration(seconds: 1));
+      await settle(tester);
+      expect(currentPainter(tester).circles, hasLength(4));
 
       // Drift schedules a zero-duration timer when a stream is cancelled;
       // dispose the tree and let it fire before the test ends.
