@@ -6,6 +6,7 @@ import 'package:mobile/core/theme/asf_theme.dart';
 import 'package:mobile/core/theme/motion.dart';
 import 'package:mobile/core/theme/widgets/aero_background.dart';
 import 'package:mobile/core/theme/widgets/aero_rotary_knob.dart';
+import 'package:mobile/core/theme/widgets/aero_slider.dart';
 import 'package:mobile/core/theme/widgets/aero_toggle.dart';
 import 'package:mobile/core/theme/widgets/aero_top_bar.dart';
 import 'package:mobile/features/map/domain/db_color_scale.dart';
@@ -234,12 +235,231 @@ void main() {
       await pumpSettings(tester, size: size, textScale: 1.3);
       expect(tester.takeException(), isNull);
       // Scroll through the whole screen so every section is laid out.
+      await tester.ensureVisible(find.byKey(SettingsScreen.mapResetKey));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
       await tester.ensureVisible(find.text('Open-source licenses'));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       expect(find.text('Open-source licenses'), findsOneWidget);
+
+      // The custom color sheet fits too.
+      await tapVisible(
+        tester,
+        find.byKey(SettingsScreen.mapSlotKey(DbBand.red)),
+      );
+      expect(tester.takeException(), isNull);
+      expect(find.text('Very loud color'), findsOneWidget);
+      await tester.ensureVisible(find.byKey(SettingsScreen.mapApplyKey));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
     });
   }
+
+  group('map colors section', () {
+    MapPalette palette(ProviderContainer container) =>
+        container.read(mapPaletteProvider);
+
+    testWidgets('shows the presets, the preview and the note', (tester) async {
+      await pumpSettings(tester);
+      expect(find.text('Map colors'), findsOneWidget);
+      expect(
+        find.text('Applies to the heatmap and dots on Map Radar.'),
+        findsOneWidget,
+      );
+      for (final preset in MapPalettePreset.values) {
+        expect(find.byKey(SettingsScreen.mapPresetKey(preset)), findsOneWidget);
+        expect(find.text(preset.label), findsOneWidget);
+      }
+      expect(
+        tester
+            .widget<AeroToggle>(
+              find.byKey(
+                SettingsScreen.mapPresetKey(MapPalettePreset.standard),
+              ),
+            )
+            .value,
+        isTrue,
+      );
+      final preview = find.byKey(SettingsScreen.mapPreviewKey);
+      for (final label in ['Quiet', 'Loud', '< 45', '45-65', '65-80', '80+']) {
+        expect(
+          find.descendant(of: preview, matching: find.text(label)),
+          findsOneWidget,
+        );
+      }
+      for (final label in ['QUIET', 'MODERATE', 'LOUD', 'VERY LOUD']) {
+        expect(find.text(label), findsOneWidget);
+      }
+    });
+
+    testWidgets('preview strip shows the active palette colors', (
+      tester,
+    ) async {
+      SharedPreferences.setMockInitialValues({
+        SettingsRepository.mapPalettePresetKey: 'thermal',
+      });
+      await pumpSettings(tester);
+      final colors = tester
+          .widgetList<ColoredBox>(
+            find.descendant(
+              of: find.byKey(SettingsScreen.mapPreviewKey),
+              matching: find.byType(ColoredBox),
+            ),
+          )
+          .map((b) => b.color)
+          .toList();
+      expect(colors, MapPalette.thermal.colors);
+    });
+
+    testWidgets('tapping a preset updates the map palette', (tester) async {
+      final container = await pumpSettings(tester);
+      expect(palette(container), MapPalette.standard);
+      for (final preset in [
+        MapPalettePreset.thermal,
+        MapPalettePreset.colorblindSafe,
+        MapPalettePreset.monoCrimson,
+      ]) {
+        await tapVisible(
+          tester,
+          find.byKey(SettingsScreen.mapPresetKey(preset)),
+        );
+        expect(palette(container), preset.palette);
+        expect(
+          tester
+              .widget<AeroToggle>(
+                find.byKey(SettingsScreen.mapPresetKey(preset)),
+              )
+              .value,
+          isTrue,
+        );
+      }
+      final prefs = await SharedPreferences.getInstance();
+      expect(
+        prefs.getString(SettingsRepository.mapPalettePresetKey),
+        'mono_crimson',
+      );
+    });
+
+    testWidgets('picking a swatch for a slot stores it and selects Custom', (
+      tester,
+    ) async {
+      SharedPreferences.setMockInitialValues({
+        SettingsRepository.mapPalettePresetKey: 'thermal',
+      });
+      final container = await pumpSettings(tester);
+      await tapVisible(
+        tester,
+        find.byKey(SettingsScreen.mapSlotKey(DbBand.orange)),
+      );
+      expect(find.text('Loud color'), findsOneWidget);
+      await tapVisible(tester, find.byKey(SettingsScreen.mapSwatchKey(8)));
+      await tapVisible(tester, find.byKey(SettingsScreen.mapApplyKey));
+      expect(find.text('Loud color'), findsNothing);
+
+      final expected = MapPalette.standard.withBand(
+        DbBand.orange,
+        mapColorSwatches[8],
+      );
+      final settings = container.read(mapPaletteSettingsProvider).value!;
+      expect(settings.preset, MapPalettePreset.custom);
+      expect(settings.custom, expected);
+      expect(palette(container), expected);
+      expect(
+        tester
+            .widget<AeroToggle>(
+              find.byKey(SettingsScreen.mapPresetKey(MapPalettePreset.custom)),
+            )
+            .value,
+        isTrue,
+      );
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString(SettingsRepository.mapPalettePresetKey), 'custom');
+      expect(prefs.getStringList(SettingsRepository.mapPaletteCustomKey), [
+        for (final v in expected.toArgb()) '$v',
+      ]);
+    });
+
+    testWidgets('the hue slider fine-tunes the slot color', (tester) async {
+      final container = await pumpSettings(tester);
+      await tapVisible(
+        tester,
+        find.byKey(SettingsScreen.mapSlotKey(DbBand.green)),
+      );
+      final slider = find.byKey(SettingsScreen.mapHueSliderKey);
+      await tester.ensureVisible(slider);
+      await tester.pumpAndSettle();
+      tester.widget<AeroSlider>(slider).onChanged!(200);
+      await tester.pumpAndSettle();
+      expect(tester.widget<AeroSlider>(slider).value, 200);
+      await tapVisible(tester, find.byKey(SettingsScreen.mapApplyKey));
+      expect(palette(container).colorForBand(DbBand.green), mapHueColor(200));
+      expect(
+        container.read(mapPaletteSettingsProvider).value!.preset,
+        MapPalettePreset.custom,
+      );
+    });
+
+    testWidgets('cancel leaves the palette unchanged', (tester) async {
+      final container = await pumpSettings(tester);
+      await tapVisible(
+        tester,
+        find.byKey(SettingsScreen.mapSlotKey(DbBand.red)),
+      );
+      await tapVisible(tester, find.byKey(SettingsScreen.mapSwatchKey(3)));
+      await tapVisible(tester, find.byKey(SettingsScreen.mapCancelKey));
+      expect(find.text('Very loud color'), findsNothing);
+      expect(
+        container.read(mapPaletteSettingsProvider).value,
+        defaultMapPaletteSettings,
+      );
+    });
+
+    testWidgets('reset to default restores the Default preset', (tester) async {
+      SharedPreferences.setMockInitialValues({
+        SettingsRepository.mapPalettePresetKey: 'custom',
+        SettingsRepository.mapPaletteCustomKey: [
+          for (final v in MapPalette.thermal.toArgb()) '$v',
+        ],
+      });
+      final container = await pumpSettings(tester);
+      expect(palette(container), MapPalette.thermal);
+      await tapVisible(tester, find.byKey(SettingsScreen.mapResetKey));
+      expect(
+        container.read(mapPaletteSettingsProvider).value,
+        defaultMapPaletteSettings,
+      );
+      expect(palette(container), MapPalette.standard);
+      expect(
+        tester
+            .widget<AeroToggle>(
+              find.byKey(
+                SettingsScreen.mapPresetKey(MapPalettePreset.standard),
+              ),
+            )
+            .value,
+        isTrue,
+      );
+    });
+
+    test('swatches are 24 distinct opaque colors', () {
+      expect(mapColorSwatches, hasLength(24));
+      expect({for (final c in mapColorSwatches) c.toARGB32()}, hasLength(24));
+      expect(mapColorSwatches.every((c) => c.a == 1), isTrue);
+      expect(mapHueColor(0).toARGB32(), mapColorSwatches.first.toARGB32());
+    });
+
+    test('band labels', () {
+      expect(
+        [for (final b in DbBand.values) mapBandRangeLabel(b)],
+        ['< 45', '45-65', '65-80', '80+'],
+      );
+      expect(
+        [for (final b in DbBand.values) mapBandSlotLabel(b)],
+        ['Quiet', 'Moderate', 'Loud', 'Very loud'],
+      );
+    });
+  });
 
   group('calibration offset and visualizer mode', () {
     ProviderContainer newContainer() {
