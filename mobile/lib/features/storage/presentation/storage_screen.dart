@@ -16,6 +16,7 @@ import '../../../core/theme/widgets/aero_lcd_display.dart';
 import '../../../core/theme/widgets/aero_toggle.dart';
 import '../../../core/theme/widgets/aero_top_bar.dart';
 import '../../../core/theme/widgets/glass_panel.dart';
+import '../../map/presentation/filter_providers.dart';
 import '../../settings/data/settings_repository.dart';
 import '../../spots/data/spot_providers.dart';
 import '../../spots/domain/spot.dart';
@@ -414,7 +415,8 @@ class _Body extends ConsumerWidget {
     );
   }
 
-  /// Asks whether to include photos and scans, builds the export zip with a
+  /// Asks whether to include photos and scans and whether to export only
+  /// the data matching the map filters, builds the export zip with a
   /// progress dialog, opens the share sheet and deletes the zip afterwards.
   ///
   /// Every failure (including errors, not just exceptions, and the
@@ -427,14 +429,17 @@ class _Body extends ConsumerWidget {
     final container = ProviderScope.containerOf(context, listen: false);
     final messenger = ScaffoldMessenger.of(context);
     final navigator = Navigator.of(context, rootNavigator: true);
-    final includeMedia = await showDialog<bool>(
+    final options = await showDialog<_ExportOptions>(
       context: context,
       barrierColor: AsfColors.scrim,
       builder: (ctx) => const _ExportDialog(),
     );
-    if (includeMedia == null || !context.mounted || !navigator.mounted) {
+    if (options == null || !context.mounted || !navigator.mounted) {
       return;
     }
+    final filter = options.onlyFiltered
+        ? container.read(mapFilterProvider)
+        : null;
 
     final progress = ValueNotifier<ExportProgress>(
       const ExportProgress(ExportStage.reading, 0),
@@ -463,7 +468,8 @@ class _Body extends ConsumerWidget {
       final result = await () async {
         final exporter = await container.read(dataExporterProvider.future);
         return exporter.export(
-          includeMedia: includeMedia,
+          includeMedia: options.includeMedia,
+          filter: filter,
           // An export abandoned after the timeout may still report progress.
           onProgress: (value) {
             if (!finished) progress.value = value;
@@ -474,8 +480,8 @@ class _Body extends ConsumerWidget {
       closeProgress();
       await WidgetsBinding.instance.endOfFrame;
       await container.read(exportSharerProvider).shareFile(result.zip);
-    } on NothingToExportException {
-      showError('Nothing to export');
+    } on NothingToExportException catch (e) {
+      showError(e.toString());
     } on TimeoutException {
       showError('Could not export: timed out');
     } catch (e) {
@@ -728,20 +734,37 @@ class _ConfirmDeleteDialog extends StatelessWidget {
   }
 }
 
-/// Export options dialog; pops `true` / `false` (include photos and scans)
-/// to export, or null to cancel.
-class _ExportDialog extends StatefulWidget {
+/// Choices made in the export dialog.
+class _ExportOptions {
+  const _ExportOptions({
+    required this.includeMedia,
+    required this.onlyFiltered,
+  });
+
+  final bool includeMedia;
+
+  /// Export only the data matching the active map filter.
+  final bool onlyFiltered;
+}
+
+/// Export options dialog; pops [_ExportOptions] to export, or null to
+/// cancel. "Only data matching the map filters" is off by default and can
+/// only be switched on while a map filter is active.
+class _ExportDialog extends ConsumerStatefulWidget {
   const _ExportDialog();
 
   @override
-  State<_ExportDialog> createState() => _ExportDialogState();
+  ConsumerState<_ExportDialog> createState() => _ExportDialogState();
 }
 
-class _ExportDialogState extends State<_ExportDialog> {
+class _ExportDialogState extends ConsumerState<_ExportDialog> {
   bool _includeMedia = false;
+  bool _onlyFiltered = false;
 
   @override
   Widget build(BuildContext context) {
+    final filterActive = ref.watch(mapFilterProvider).isActive;
+    final onlyFiltered = _onlyFiltered && filterActive;
     return _GlassDialog(
       content: [
         Text(
@@ -753,8 +776,13 @@ class _ExportDialogState extends State<_ExportDialog> {
         ),
         const SizedBox(height: 10),
         Text(
-          'All walks, sound readings, spots and scan waypoints are saved as '
-          'CSV files in one zip, then the share sheet opens.',
+          onlyFiltered
+              ? 'The walks, sound readings, spots and scan waypoints matching '
+                    'the map filters are saved as CSV files in one zip, then '
+                    'the share sheet opens.'
+              : 'All walks, sound readings, spots and scan waypoints are '
+                    'saved as CSV files in one zip, then the share sheet '
+                    'opens.',
           style: _labelStyle.copyWith(color: AsfColors.textMuted),
         ),
         const SizedBox(height: 14),
@@ -768,6 +796,28 @@ class _ExportDialogState extends State<_ExportDialog> {
             onChanged: (value) => setState(() => _includeMedia = value),
           ),
         ),
+        const SizedBox(height: 10),
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: AeroToggle(
+            key: const Key('export_only_filtered'),
+            value: onlyFiltered,
+            label: 'Only data matching the map filters',
+            icon: Icons.filter_alt_outlined,
+            onChanged: filterActive
+                ? (value) => setState(() => _onlyFiltered = value)
+                : null,
+          ),
+        ),
+        if (!filterActive)
+          const Padding(
+            padding: EdgeInsets.only(top: 6),
+            child: Text(
+              'No map filter is active.',
+              key: Key('export_no_filter_hint'),
+              style: _mutedStyle,
+            ),
+          ),
       ],
       actions: [
         AeroHardwareKey(
@@ -783,7 +833,12 @@ class _ExportDialogState extends State<_ExportDialog> {
           label: 'Export',
           active: true,
           ledColor: AsfColors.phosphorEmerald,
-          onPressed: () => Navigator.of(context).pop(_includeMedia),
+          onPressed: () => Navigator.of(context).pop(
+            _ExportOptions(
+              includeMedia: _includeMedia,
+              onlyFiltered: onlyFiltered,
+            ),
+          ),
         ),
       ],
     );

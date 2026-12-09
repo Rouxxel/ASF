@@ -11,6 +11,9 @@ import 'package:mobile/core/db/app_database.dart' as db;
 import 'package:mobile/core/services/app_paths.dart';
 import 'package:mobile/core/theme/asf_theme.dart';
 import 'package:mobile/core/theme/motion.dart';
+import 'package:mobile/core/theme/widgets/aero_toggle.dart';
+import 'package:mobile/features/map/domain/map_filter.dart';
+import 'package:mobile/features/map/presentation/filter_providers.dart';
 import 'package:mobile/features/settings/data/settings_repository.dart';
 import 'package:mobile/features/spots/data/spot_providers.dart';
 import 'package:mobile/features/spots/data/spot_repository.dart';
@@ -82,11 +85,20 @@ class _FakeSharer implements ExportSharer {
   final List<List<String>> entries = [];
   final List<bool> dialogShownAtShare = [];
 
+  /// Text of the CSV files and README of each shared zip, by entry name.
+  final List<Map<String, String>> texts = [];
+
   @override
   Future<void> shareFile(File file) async {
     if (progressDialogShown case final shown?) dialogShownAtShare.add(shown());
     paths.add(file.path);
-    entries.add([for (final f in readZip(file).files) f.name]);
+    final archive = readZip(file);
+    entries.add([for (final f in archive.files) f.name]);
+    texts.add({
+      for (final f in archive.files)
+        if (f.name.endsWith('.csv') || f.name.endsWith('.txt'))
+          f.name: utf8.decode(f.content),
+    });
   }
 }
 
@@ -104,6 +116,7 @@ class _ControlledExporter implements DataExporter {
   @override
   Future<DataExportResult> export({
     bool includeMedia = false,
+    MapFilter? filter,
     void Function(ExportProgress progress)? onProgress,
   }) async {
     onProgress?.call(const ExportProgress(ExportStage.reading, 0.5));
@@ -427,6 +440,231 @@ void main() {
     expect(other.existsSync(), isTrue);
   });
 
+  group('filtered export', () {
+    /// Two walks (the first has a 50 dB and a 70 dB reading, the second only
+    /// a 70 dB reading), a 40 dB one-off reading, a 45 dB "Cafe" spot with
+    /// two waypoints, an 80 dB spot with one waypoint and a spot without a
+    /// level.
+    Future<void> seedLevels() async {
+      Future<int> walk(int hour) => database
+          .into(database.walkSessions)
+          .insert(
+            db.WalkSessionsCompanion.insert(
+              startedAt: DateTime(2025, 1, 1, hour),
+            ),
+          );
+      Future<void> reading(int? session, double level) => database
+          .into(database.soundReadings)
+          .insert(
+            db.SoundReadingsCompanion.insert(
+              sessionId: Value(session),
+              latitude: 1,
+              longitude: 2,
+              accuracyM: 3,
+              dbAvg: level,
+              dbMin: level - 5,
+              dbMax: level + 5,
+              recordedAt: DateTime(2025, 1, 1, 10),
+            ),
+          );
+      Future<int> spot(String title, double? level, {String? tag}) => database
+          .into(database.spots)
+          .insert(
+            db.SpotsCompanion.insert(
+              title: title,
+              tag: Value(tag),
+              latitude: 1,
+              longitude: 2,
+              dbAvg: Value(level),
+              photoPath: Value('photos/$title.jpg'),
+              createdAt: DateTime(2025, 1, 2, 8),
+            ),
+          );
+      Future<void> waypoint(int spotId) => database
+          .into(database.spot3dWaypoints)
+          .insert(
+            db.Spot3dWaypointsCompanion.insert(
+              spotId: spotId,
+              posX: 0,
+              posY: 0,
+              posZ: 0,
+              dbValue: 50,
+              offsetMs: 0,
+            ),
+          );
+
+      final first = await walk(10);
+      final second = await walk(11);
+      await reading(first, 50);
+      await reading(first, 70);
+      await reading(second, 70);
+      await reading(null, 40);
+      final quiet = await spot('quiet', 45, tag: 'Cafe');
+      final loud = await spot('loud', 80);
+      await spot('unmeasured', null);
+      await waypoint(quiet);
+      await waypoint(quiet);
+      await waypoint(loud);
+    }
+
+    List<String> column(Archive archive, String file, String name) {
+      final rows = parseCsv(entryText(archive, file));
+      final index = rows.first.indexOf(name);
+      return [for (final row in rows.skip(1)) row[index]];
+    }
+
+    test('keeps only matching rows and describes the filter', () async {
+      await seedLevels();
+      await write('photos/quiet.jpg', [1]);
+      await write('photos/loud.jpg', [2]);
+      final result = await exporter().export(
+        includeMedia: true,
+        filter: MapFilter(maxDb: 60),
+      );
+      expect(result.rowCounts, {
+        'walk_sessions.csv': 1,
+        'sound_readings.csv': 2,
+        'spots.csv': 2,
+        'spot_3d_waypoints.csv': 2,
+      });
+      final archive = readZip(result.zip);
+      expect(column(archive, 'sound_readings.csv', 'db_avg'), ['50.0', '40.0']);
+      expect(column(archive, 'sound_readings.csv', 'session_id'), ['1', '']);
+      expect(column(archive, 'walk_sessions.csv', 'id'), ['1']);
+      // The spot without a level counts as 0 dB, like on the map.
+      expect(column(archive, 'spots.csv', 'title'), ['quiet', 'unmeasured']);
+      expect(column(archive, 'spot_3d_waypoints.csv', 'spot_id'), ['1', '1']);
+      expect(archive.findFile('photos/quiet.jpg'), isNotNull);
+      expect(archive.findFile('photos/loud.jpg'), isNull);
+      expect(result.missingFiles, ['photos/unmeasured.jpg']);
+
+      final readme = entryText(archive, 'README.txt');
+      expect(readme, contains('Only data matching the map filters'));
+      expect(readme, contains('  - Level at most 60 dB'));
+      expect(readme, contains('sound_readings.csv (2 rows)'));
+    });
+
+    test('spot tags filter spots but not readings', () async {
+      await seedLevels();
+      final result = await exporter().export(filter: MapFilter(tags: {'Cafe'}));
+      final archive = readZip(result.zip);
+      expect(result.rowCounts['sound_readings.csv'], 4);
+      expect(result.rowCounts['walk_sessions.csv'], 2);
+      expect(column(archive, 'spots.csv', 'title'), ['quiet']);
+      expect(result.rowCounts['spot_3d_waypoints.csv'], 2);
+      expect(entryText(archive, 'README.txt'), contains('Spot tags: Cafe'));
+    });
+
+    test('readings and walks follow the date range', () async {
+      await seedLevels();
+      await database
+          .into(database.soundReadings)
+          .insert(
+            db.SoundReadingsCompanion.insert(
+              sessionId: const Value(2),
+              latitude: 1,
+              longitude: 2,
+              accuracyM: 3,
+              dbAvg: 30,
+              dbMin: 30,
+              dbMax: 30,
+              recordedAt: DateTime(2025, 2, 1, 9),
+            ),
+          );
+      final result = await exporter().export(
+        filter: MapFilter(fromDate: DateTime(2025, 2, 1)),
+      );
+      final archive = readZip(result.zip);
+      expect(column(archive, 'sound_readings.csv', 'db_avg'), ['30.0']);
+      expect(column(archive, 'walk_sessions.csv', 'id'), ['2']);
+      expect(result.rowCounts['spots.csv'], 0);
+      expect(result.rowCounts['spot_3d_waypoints.csv'], 0);
+      expect(
+        entryText(archive, 'README.txt'),
+        contains('Dates: from 2025-02-01'),
+      );
+    });
+
+    test('a null or empty filter exports everything unchanged', () async {
+      await seedLevels();
+      final full = await exporter().export();
+      final fullTexts = {
+        for (final f in readZip(full.zip).files) f.name: utf8.decode(f.content),
+      };
+      for (final filter in [null, MapFilter()]) {
+        final result = await exporter().export(filter: filter);
+        expect(result.rowCounts, full.rowCounts);
+        final archive = readZip(result.zip);
+        for (final MapEntry(:key, :value) in fullTexts.entries) {
+          expect(entryText(archive, key), value, reason: key);
+        }
+        expect(entryText(archive, 'README.txt'), isNot(contains('Filter')));
+      }
+    });
+
+    test('nothing matching gives a "no data matches" error', () async {
+      await seedLevels();
+      await expectLater(
+        exporter().export(filter: MapFilter(months: {12})),
+        throwsA(
+          isA<NothingToExportException>()
+              .having((e) => e.filtered, 'filtered', isTrue)
+              .having(
+                (e) => e.toString(),
+                'message',
+                'No data matches the map filters',
+              ),
+        ),
+      );
+      expect(Directory(exportDir).listSync(), isEmpty);
+    });
+
+    test('describeMapFilter lists every restriction in plain words', () {
+      expect(describeMapFilter(MapFilter()), isEmpty);
+      expect(
+        describeMapFilter(
+          MapFilter(
+            maxDb: 62.5,
+            windows: {TimeWindow.night, TimeWindow.morning},
+            fromDate: DateTime(2025, 1, 1),
+            toDate: DateTime(2025, 1, 31),
+            months: {3, 1},
+            dayKind: DayKind.weekends,
+            tags: {'Study', 'Cafe'},
+          ),
+        ),
+        [
+          'Level at most 62.5 dB',
+          'Time of day: morning (05:00 to 11:59), night (21:00 to 04:59)',
+          'Dates: 2025-01-01 to 2025-01-31, both days included',
+          'Months: January, March',
+          'Days: weekends (Saturday and Sunday)',
+          'Spot tags: Cafe, Study',
+        ],
+      );
+      expect(
+        describeMapFilter(
+          MapFilter(
+            timeRange: TimeOfDayRange(startMinutes: 22 * 60, endMinutes: 185),
+            toDate: DateTime(2025, 5, 6),
+            dayKind: DayKind.weekdays,
+          ),
+        ),
+        [
+          'Time of day: from 22:00 up to 03:05',
+          'Dates: up to and including 2025-05-06',
+          'Days: weekdays (Monday to Friday)',
+        ],
+      );
+      expect(
+        describeMapFilter(
+          MapFilter(timeRange: TimeOfDayRange(startMinutes: 0, endMinutes: 0)),
+        ),
+        ['Time of day: all day'],
+      );
+    });
+  });
+
   group('Storage screen export', () {
     late SpotRepository repo;
 
@@ -448,6 +686,7 @@ void main() {
       required ExportSharer sharer,
       DataExporter? fakeExporter,
       StorageUsage usage = const StorageUsage([], walkCount: 1),
+      void Function(MapFilterNotifier filter)? setFilter,
     }) async {
       final container = ProviderContainer(
         overrides: [
@@ -463,6 +702,7 @@ void main() {
         ],
       );
       addTearDown(container.dispose);
+      setFilter?.call(container.read(mapFilterProvider.notifier));
       await tester.pumpWidget(
         UncontrolledProviderScope(
           container: container,
@@ -639,6 +879,122 @@ void main() {
       expect(find.text('Export data?'), findsNothing);
       expect(find.byKey(const Key('storage_export_hint')), findsOneWidget);
       expect(find.text('Nothing to export'), findsOneWidget);
+    });
+
+    AeroToggle filteredToggle(WidgetTester tester) => tester.widget<AeroToggle>(
+      find.byKey(const Key('export_only_filtered')),
+    );
+
+    testWidgets('filtered-only toggle is disabled without a map filter', (
+      tester,
+    ) async {
+      await tester.runAsync(seed);
+      final sharer = _FakeSharer();
+      await pump(tester, sharer: sharer);
+      await openExport(tester);
+      expect(find.text('Only data matching the map filters'), findsOneWidget);
+      expect(filteredToggle(tester).value, isFalse);
+      expect(filteredToggle(tester).onChanged, isNull);
+      expect(find.byKey(const Key('export_no_filter_hint')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('export_only_filtered')));
+      await tester.pump();
+      expect(filteredToggle(tester).value, isFalse);
+
+      await tester.tap(find.byKey(const Key('export_confirm')));
+      await tester.pump(const Duration(milliseconds: 300));
+      await settle(tester);
+      final readme = sharer.texts.single['README.txt']!;
+      expect(readme, contains('sound_readings.csv (3 rows)'));
+      expect(readme, isNot(contains('map filters')));
+    });
+
+    testWidgets('with a map filter, the option is off by default', (
+      tester,
+    ) async {
+      await tester.runAsync(seed);
+      final sharer = _FakeSharer();
+      await pump(tester, sharer: sharer, setFilter: (f) => f.setMaxDb(45));
+      await openExport(tester);
+      expect(filteredToggle(tester).value, isFalse);
+      expect(filteredToggle(tester).onChanged, isNotNull);
+      expect(find.byKey(const Key('export_no_filter_hint')), findsNothing);
+
+      await tester.tap(find.byKey(const Key('export_confirm')));
+      await tester.pump(const Duration(milliseconds: 300));
+      await settle(tester);
+      expect(
+        sharer.texts.single['README.txt'],
+        contains('sound_readings.csv (3 rows)'),
+      );
+    });
+
+    testWidgets('turning the option on exports only the matching data', (
+      tester,
+    ) async {
+      await tester.runAsync(() async {
+        await seed();
+        // A loud one-off reading and a loud spot that the filter drops.
+        await database
+            .into(database.soundReadings)
+            .insert(
+              db.SoundReadingsCompanion.insert(
+                latitude: 1,
+                longitude: 2,
+                accuracyM: 3,
+                dbAvg: 75,
+                dbMin: 70,
+                dbMax: 80,
+                recordedAt: DateTime(2025, 1, 1, 12),
+              ),
+            );
+        await database
+            .into(database.spots)
+            .insert(
+              db.SpotsCompanion.insert(
+                title: 'Station',
+                latitude: 1,
+                longitude: 2,
+                dbAvg: const Value(80),
+                createdAt: DateTime(2025, 1, 4),
+              ),
+            );
+      });
+      final sharer = _FakeSharer();
+      await pump(tester, sharer: sharer, setFilter: (f) => f.setMaxDb(60));
+      await openExport(tester);
+      await tester.tap(find.byKey(const Key('export_only_filtered')));
+      await tester.pump();
+      expect(filteredToggle(tester).value, isTrue);
+      await tester.tap(find.byKey(const Key('export_confirm')));
+      await tester.pump(const Duration(milliseconds: 300));
+      await settle(tester);
+
+      final texts = sharer.texts.single;
+      final readings = parseCsv(texts['sound_readings.csv']!);
+      expect(readings, hasLength(4));
+      expect(readings.skip(1).map((r) => r[5]), everyElement('50.5'));
+      final spots = parseCsv(texts['spots.csv']!);
+      expect(spots.skip(1).map((r) => r[1]), ['Library', 'Park']);
+      expect(parseCsv(texts['spot_3d_waypoints.csv']!), hasLength(3));
+      expect(parseCsv(texts['walk_sessions.csv']!), hasLength(2));
+      expect(texts['README.txt'], contains('Level at most 60 dB'));
+      expect(File(sharer.paths.single).existsSync(), isFalse);
+      expect(find.text('Exporting data'), findsNothing);
+    });
+
+    testWidgets('a filter matching nothing says so', (tester) async {
+      await tester.runAsync(seed);
+      final sharer = _FakeSharer();
+      await pump(tester, sharer: sharer, setFilter: (f) => f.toggleMonth(12));
+      await openExport(tester);
+      await tester.tap(find.byKey(const Key('export_only_filtered')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('export_confirm')));
+      await tester.pump(const Duration(milliseconds: 300));
+      await settle(tester);
+      expect(find.text('No data matches the map filters'), findsOneWidget);
+      expect(find.text('Exporting data'), findsNothing);
+      expect(sharer.paths, isEmpty);
     });
 
     for (final size in const [Size(320, 640), Size(640, 320)]) {
