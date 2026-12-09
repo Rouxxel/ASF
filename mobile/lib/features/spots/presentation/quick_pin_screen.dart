@@ -14,7 +14,6 @@ import '../../../core/theme/widgets/aero_hardware_key.dart';
 import '../../../core/theme/widgets/aero_lcd_display.dart';
 import '../../../core/theme/widgets/aero_toggle.dart';
 import '../../../core/theme/widgets/aero_top_bar.dart';
-import '../../../core/theme/widgets/gel_button.dart';
 import '../../../core/theme/widgets/glass_panel.dart';
 import '../../map/domain/db_color_scale.dart';
 import '../../sensing/data/audio_providers.dart';
@@ -28,8 +27,8 @@ import 'pin_controller.dart';
 /// Obsidian Aero layout: hardware header, backdrop, LCD `NOW` and `LEQ` dB
 /// readouts (LEQ is the saved value), tag toggle pills in a 2-column
 /// [AeroButtonGrid] with the custom tag and notes in recessed wells, and a
-/// chrome-framed photo thumbnail above a full-width capture button (sharing
-/// the row equally with a remove key once a photo is taken), each on
+/// full-width chrome-framed photo preview above a full-width capture key
+/// (sharing the row equally with a remove key once a photo is taken), each on
 /// a brushed gunmetal faceplate like the Walk deck, then a full-width
 /// `SAVE SPOT` hardware key on its own faceplate (like the deck `START` key).
 /// It stays inert until the first reading arrives and while saving. Wide
@@ -44,7 +43,7 @@ class QuickPinScreen extends ConsumerStatefulWidget {
   /// Key of the LCD `NOW` readout (instant level, display only).
   static const Key nowKey = ValueKey('quickPin.now');
 
-  /// Key of the chrome frame around the photo thumbnail.
+  /// Key of the chrome frame around the photo preview.
   static const Key photoFrameKey = ValueKey('quickPin.photoFrame');
 
   /// Key of the full-width `SAVE SPOT` hardware key.
@@ -57,7 +56,7 @@ class QuickPinScreen extends ConsumerStatefulWidget {
   /// a photo is taken).
   static const Key photoGridKey = ValueKey('quickPin.photoGrid');
 
-  /// Key of the `Add photo (optional)` / `Retake photo` button.
+  /// Key of the `ADD PHOTO` / `RETAKE` hardware key.
   static const Key photoButtonKey = ValueKey('quickPin.photoButton');
 
   /// Key of the `REMOVE` photo hardware key.
@@ -388,9 +387,9 @@ class _TagPanel extends StatelessWidget {
   }
 }
 
-/// Faceplate with the optional photo: a chrome-framed thumbnail once taken,
-/// then a grid row with the gel capture button across the full width, split
-/// into 2 equal cells with the remove key when a photo exists.
+/// Faceplate with the optional photo: a full-width chrome-framed preview once
+/// taken, then a grid row with the capture hardware key across the full
+/// width, split into 2 equal cells with the remove key when a photo exists.
 class _PhotoPanel extends StatelessWidget {
   const _PhotoPanel({
     required this.state,
@@ -423,15 +422,11 @@ class _PhotoPanel extends StatelessWidget {
             key: QuickPinScreen.photoGridKey,
             rows: [
               [
-                GelButton(
+                AeroHardwareKey(
                   key: QuickPinScreen.photoButtonKey,
+                  icon: Icons.photo_camera,
+                  label: hasPhoto ? 'RETAKE' : 'ADD PHOTO',
                   onPressed: busy ? null : controller.capturePhoto,
-                  child: Text(
-                    hasPhoto ? 'Retake photo' : 'Add photo (optional)',
-                    maxLines: 1,
-                    softWrap: false,
-                    overflow: TextOverflow.ellipsis,
-                  ),
                 ),
                 if (hasPhoto)
                   Tooltip(
@@ -516,54 +511,77 @@ class _RecessedField extends StatelessWidget {
   }
 }
 
-/// Photo thumbnail inside a liquid-chrome bezel.
+/// Photo preview inside a liquid-chrome bezel, spanning the full available
+/// width with a height that follows the photo's own aspect ratio.
+///
+/// A camera-icon placeholder at [_placeholderAspectRatio] keeps the layout
+/// from collapsing while the app paths load, before the image has decoded
+/// and when decoding fails. The image is decoded at the displayed width times
+/// the device pixel ratio so it stays sharp without wasting memory.
 class _ChromeThumbnail extends StatelessWidget {
   const _ChromeThumbnail({required this.file});
 
   /// Photo file, or null while the app paths are still loading.
   final File? file;
 
-  static const double _size = 88;
   static const double _bezel = 3;
+  static const double _placeholderAspectRatio = 4 / 3;
 
   @override
   Widget build(BuildContext context) {
-    const placeholder = ColoredBox(
-      color: AsfColors.obsidianVoid,
-      child: Center(
-        child: Icon(Icons.photo_camera, color: AsfColors.textMuted),
+    const placeholder = AspectRatio(
+      aspectRatio: _placeholderAspectRatio,
+      child: ColoredBox(
+        color: AsfColors.obsidianVoid,
+        child: Center(
+          child: Icon(Icons.photo_camera, color: AsfColors.textMuted),
+        ),
       ),
     );
-    return Semantics(
-      image: true,
-      label: 'Photo attached',
-      child: DecoratedBox(
-        key: QuickPinScreen.photoFrameKey,
-        decoration: BoxDecoration(
-          gradient: AsfGradients.liquidChrome,
-          borderRadius: const BorderRadius.all(Radius.circular(12)),
-          border: Border.all(color: AsfColors.chromeLight),
-          boxShadow: AsfShadows.depth,
-        ),
-        child: Padding(
-          padding: const EdgeInsets.all(_bezel),
-          child: ClipRRect(
-            borderRadius: const BorderRadius.all(Radius.circular(9)),
-            child: SizedBox.square(
-              dimension: _size,
-              child: file == null
-                  ? placeholder
-                  : Image.file(
-                      file!,
-                      fit: BoxFit.cover,
-                      cacheWidth: 256,
-                      excludeFromSemantics: true,
-                      errorBuilder: (_, _, _) => placeholder,
-                    ),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        final imageWidth = width - 2 * _bezel;
+        final pixelRatio = MediaQuery.devicePixelRatioOf(context);
+        final cacheWidth = (imageWidth * pixelRatio).round();
+        final photo = file;
+        return Semantics(
+          image: true,
+          label: 'Photo attached',
+          child: SizedBox(
+            width: width,
+            child: DecoratedBox(
+              key: QuickPinScreen.photoFrameKey,
+              decoration: BoxDecoration(
+                gradient: AsfGradients.liquidChrome,
+                borderRadius: const BorderRadius.all(Radius.circular(12)),
+                border: Border.all(color: AsfColors.chromeLight),
+                boxShadow: AsfShadows.depth,
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(_bezel),
+                child: ClipRRect(
+                  borderRadius: const BorderRadius.all(Radius.circular(9)),
+                  child: photo == null || cacheWidth <= 0
+                      ? placeholder
+                      : Image.file(
+                          photo,
+                          width: imageWidth,
+                          fit: BoxFit.fitWidth,
+                          cacheWidth: cacheWidth,
+                          excludeFromSemantics: true,
+                          frameBuilder: (_, child, frame, syncLoaded) =>
+                              frame == null && !syncLoaded
+                              ? placeholder
+                              : child,
+                          errorBuilder: (_, _, _) => placeholder,
+                        ),
+                ),
+              ),
             ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }
