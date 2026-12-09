@@ -1,5 +1,10 @@
+import 'dart:ui' show Color;
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../map/domain/db_color_scale.dart';
+import '../../map/domain/map_palette.dart';
 
 const int bytesPerMb = 1024 * 1024;
 const int bytesPerGb = 1024 * bytesPerMb;
@@ -81,6 +86,11 @@ class SettingsRepository {
   static const String micCalibrationOffsetKey = 'mic_calibration_offset_db';
   static const String visualizerModeKey = 'visualizer_mode';
   static const String mapLayerModeKey = 'map_layer_mode';
+  static const String mapPalettePresetKey = 'map_palette_preset';
+
+  /// Custom palette colors: four ARGB ints (as decimal strings), quiet to
+  /// loud.
+  static const String mapPaletteCustomKey = 'map_palette_custom';
 
   Future<int> loadStorageThresholdBytes() async {
     final prefs = await SharedPreferences.getInstance();
@@ -134,6 +144,50 @@ class SettingsRepository {
   Future<void> saveMapLayerMode(MapLayerMode mode) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(mapLayerModeKey, mode.name);
+  }
+
+  /// Loads the map palette choice. An unknown preset id falls back to
+  /// Default; missing or malformed custom colors fall back to the Default
+  /// colors (and a Custom selection without valid colors to Default).
+  Future<MapPaletteSettings> loadMapPalette() async {
+    final prefs = await SharedPreferences.getInstance();
+    final preset =
+        MapPalettePreset.fromId(_readString(prefs, mapPalettePresetKey)) ??
+        defaultMapPaletteSettings.preset;
+    final custom = _readCustomPalette(prefs);
+    if (custom == null) {
+      return MapPaletteSettings(
+        preset: preset == MapPalettePreset.custom
+            ? defaultMapPaletteSettings.preset
+            : preset,
+      );
+    }
+    return MapPaletteSettings(preset: preset, custom: custom);
+  }
+
+  Future<void> saveMapPalette(MapPaletteSettings settings) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(mapPalettePresetKey, settings.preset.id);
+    await prefs.setStringList(mapPaletteCustomKey, [
+      for (final argb in settings.custom.toArgb()) '$argb',
+    ]);
+  }
+
+  static String? _readString(SharedPreferences prefs, String key) {
+    final value = prefs.get(key);
+    return value is String ? value : null;
+  }
+
+  static MapPalette? _readCustomPalette(SharedPreferences prefs) {
+    final value = prefs.get(mapPaletteCustomKey);
+    if (value is! List) return null;
+    final argb = <int>[];
+    for (final item in value) {
+      final parsed = item is String ? int.tryParse(item) : null;
+      if (parsed == null) return null;
+      argb.add(parsed);
+    }
+    return MapPalette.fromArgb(argb);
   }
 }
 
@@ -240,3 +294,54 @@ final mapLayerModeProvider =
     AsyncNotifierProvider<MapLayerModeNotifier, MapLayerMode>(
       MapLayerModeNotifier.new,
     );
+
+/// The map palette choice (preset plus custom colors). Falls back to
+/// [defaultMapPaletteSettings] if preferences cannot be read.
+class MapPaletteSettingsNotifier extends AsyncNotifier<MapPaletteSettings> {
+  @override
+  Future<MapPaletteSettings> build() async {
+    try {
+      return await ref.read(settingsRepositoryProvider).loadMapPalette();
+    } catch (_) {
+      return defaultMapPaletteSettings;
+    }
+  }
+
+  /// Selects [preset]. The custom colors are kept.
+  Future<void> setPreset(MapPalettePreset preset) async {
+    await _save((await future).copyWith(preset: preset));
+  }
+
+  /// Sets the custom color of [band] and selects [MapPalettePreset.custom].
+  Future<void> setCustomColor(DbBand band, Color color) async {
+    final current = await future;
+    await _save(
+      current.copyWith(
+        preset: MapPalettePreset.custom,
+        custom: current.custom.withBand(band, color),
+      ),
+    );
+  }
+
+  /// Restores the Default preset and resets the custom colors to the
+  /// Default colors.
+  Future<void> resetToDefault() => _save(defaultMapPaletteSettings);
+
+  Future<void> _save(MapPaletteSettings settings) async {
+    state = AsyncData(settings);
+    await ref.read(settingsRepositoryProvider).saveMapPalette(settings);
+  }
+}
+
+final mapPaletteSettingsProvider =
+    AsyncNotifierProvider<MapPaletteSettingsNotifier, MapPaletteSettings>(
+      MapPaletteSettingsNotifier.new,
+    );
+
+/// The active map palette for the heatmap blobs and reading dots. Uses
+/// [MapPalette.standard] until the stored choice has loaded.
+final mapPaletteProvider = Provider<MapPalette>(
+  (ref) =>
+      ref.watch(mapPaletteSettingsProvider).value?.palette ??
+      MapPalette.standard,
+);
