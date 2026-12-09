@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -128,8 +129,12 @@ class FakePhotos implements PhotoService {
   String? path;
   bool denied;
 
+  /// When set, [capture] waits for it so tests can see the capturing state.
+  Completer<void>? gate;
+
   @override
   Future<String?> capture() async {
+    await gate?.future;
     if (denied) throw const CameraPermissionDeniedException();
     return path;
   }
@@ -541,8 +546,13 @@ void main() {
         );
         expect(plate.width - grid.width, lessThanOrEqualTo(40));
 
+        AeroHardwareKey photoKey() => tester.widget<AeroHardwareKey>(
+          find.byKey(QuickPinScreen.photoButtonKey),
+        );
         var button = rectOf(QuickPinScreen.photoButtonKey);
-        expect(find.text('Add photo (optional)'), findsOneWidget);
+        expect(photoKey().label, 'ADD PHOTO');
+        expect(photoKey().icon, Icons.photo_camera);
+        expect(find.text('ADD PHOTO'), findsOneWidget);
         expect(find.byKey(QuickPinScreen.removePhotoKey), findsNothing);
         expect(button.left, moreOrLessEquals(grid.left));
         expect(button.right, moreOrLessEquals(grid.right));
@@ -559,7 +569,9 @@ void main() {
           scrollable: scrollable,
         );
 
-        expect(find.text('Retake photo'), findsOneWidget);
+        expect(photoKey().label, 'RETAKE');
+        expect(photoKey().icon, Icons.photo_camera);
+        expect(find.text('RETAKE'), findsOneWidget);
         grid = rectOf(QuickPinScreen.photoGridKey);
         button = rectOf(QuickPinScreen.photoButtonKey);
         final remove = rectOf(QuickPinScreen.removePhotoKey);
@@ -573,9 +585,215 @@ void main() {
           rectOf(QuickPinScreen.photoFrameKey).bottom,
           lessThanOrEqualTo(grid.top),
         );
+        // Both keys are the same kind of hardware key; labels never wrap.
+        final keys = find.descendant(
+          of: find.byKey(QuickPinScreen.photoGridKey),
+          matching: find.byType(AeroHardwareKey),
+        );
+        expect(keys, findsNWidgets(2));
+        for (final label in ['RETAKE', 'REMOVE']) {
+          final paragraph = tester.renderObject<RenderParagraph>(
+            find.descendant(
+              of: find.text(label),
+              matching: find.byType(RichText),
+            ),
+          );
+          expect(paragraph.didExceedMaxLines, isFalse, reason: label);
+        }
         expect(tester.takeException(), isNull);
       });
     }
+
+    /// Writes a solid [width] x [height] PNG under the temp documents
+    /// directory and returns its stored relative path.
+    Future<String> writePng(
+      WidgetTester tester,
+      String name,
+      int width,
+      int height,
+    ) async {
+      final relative = 'photos/$name';
+      await tester.runAsync(() async {
+        final recorder = ui.PictureRecorder();
+        Canvas(recorder).drawRect(
+          Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble()),
+          Paint()..color = AsfColors.crimsonPulse,
+        );
+        final image = await recorder.endRecording().toImage(width, height);
+        final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+        image.dispose();
+        final file = File('${tmp.path}/$relative');
+        await file.create(recursive: true);
+        await file.writeAsBytes(bytes!.buffer.asUint8List());
+      });
+      return relative;
+    }
+
+    Finder decodedPhoto() => find.descendant(
+      of: find.byKey(QuickPinScreen.photoFrameKey),
+      matching: find.byType(RawImage),
+    );
+
+    /// Lets real file IO and image decoding run until the photo shows.
+    Future<void> waitForPhoto(WidgetTester tester) async {
+      for (var i = 0; i < 100; i++) {
+        if (decodedPhoto().evaluate().isNotEmpty &&
+            tester.widget<RawImage>(decodedPhoto()).image != null) {
+          return;
+        }
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump();
+      }
+      fail('The photo never decoded');
+    }
+
+    Future<void> takePhoto(WidgetTester tester, String path) async {
+      photos.path = path;
+      await ProviderScope.containerOf(
+        tester.element(find.byType(QuickPinScreen)),
+      ).read(pinControllerProvider.notifier).capturePhoto();
+      await tester.pump();
+      await tester.pump();
+    }
+
+    Finder placeholderIcon() => find.descendant(
+      of: find.byKey(QuickPinScreen.photoFrameKey),
+      matching: find.byIcon(Icons.photo_camera),
+    );
+
+    /// Checks the frame spans the photo grid and its content (inside the
+    /// 3 px bezel) has [aspectRatio] (width / height).
+    void expectFullWidthFrame(WidgetTester tester, double aspectRatio) {
+      final frame = tester.getRect(find.byKey(QuickPinScreen.photoFrameKey));
+      final grid = tester.getRect(find.byKey(QuickPinScreen.photoGridKey));
+      expect(frame.left, moreOrLessEquals(grid.left));
+      expect(frame.width, moreOrLessEquals(grid.width));
+      expect(
+        (frame.width - 6) / (frame.height - 6),
+        moreOrLessEquals(aspectRatio, epsilon: 0.02),
+      );
+    }
+
+    for (final size in const [Size(320, 640), Size(640, 320)]) {
+      final label = '${size.width.toInt()}x${size.height.toInt()}';
+      for (final (name, w, h) in const [
+        ('landscape.png', 400, 300),
+        ('portrait.png', 300, 400),
+      ]) {
+        testWidgets('a $w x $h photo spans the grid width at its own aspect '
+            'ratio at $label with 1.3x text', (tester) async {
+          setSurface(tester, size);
+          await pump(tester, textScale: 1.3);
+          final path = await writePng(tester, name, w, h);
+          await takePhoto(tester, path);
+          await tester.scrollUntilVisible(
+            find.byKey(QuickPinScreen.photoGridKey),
+            100,
+            scrollable: find.byType(Scrollable).first,
+          );
+
+          // Placeholder at 4:3 until the image has decoded.
+          expect(placeholderIcon(), findsOneWidget);
+          expectFullWidthFrame(tester, 4 / 3);
+
+          await waitForPhoto(tester);
+          await tester.scrollUntilVisible(
+            find.byKey(QuickPinScreen.photoGridKey),
+            100,
+            scrollable: find.byType(Scrollable).first,
+          );
+          expect(placeholderIcon(), findsNothing);
+          expectFullWidthFrame(tester, w / h);
+
+          // Decoded at the displayed width instead of a small fixed size.
+          final frame = tester.getRect(
+            find.byKey(QuickPinScreen.photoFrameKey),
+          );
+          final image = tester.widget<RawImage>(decodedPhoto()).image!;
+          expect(image.width, (frame.width - 6).round().clamp(0, w));
+          expect(
+            find.ancestor(
+              of: find.byKey(QuickPinScreen.photoFrameKey),
+              matching: find.byWidgetPredicate(
+                (w) =>
+                    w is Semantics &&
+                    w.properties.image == true &&
+                    w.properties.label == 'Photo attached',
+              ),
+            ),
+            findsOneWidget,
+          );
+
+          // The whole screen still scrolls without overflow.
+          final lists = find.byType(ListView);
+          for (var i = 0; i < lists.evaluate().length; i++) {
+            for (var step = 0; step < 12; step++) {
+              expect(tester.takeException(), isNull);
+              await tester.drag(lists.at(i), const Offset(0, -150));
+              await tester.pump();
+            }
+          }
+          expect(tester.takeException(), isNull);
+        });
+      }
+
+      testWidgets('a missing photo file shows the 4:3 placeholder at full '
+          'width at $label with 1.3x text', (tester) async {
+        setSurface(tester, size);
+        await pump(tester, textScale: 1.3);
+        await takePhoto(tester, 'photos/missing.jpg');
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 100)),
+        );
+        await tester.pump();
+        await tester.scrollUntilVisible(
+          find.byKey(QuickPinScreen.photoGridKey),
+          100,
+          scrollable: find.byType(Scrollable).first,
+        );
+
+        expect(placeholderIcon(), findsOneWidget);
+        expectFullWidthFrame(tester, 4 / 3);
+        expect(tester.takeException(), isNull);
+      });
+    }
+
+    testWidgets('photo key is inert while capturing and saving', (
+      tester,
+    ) async {
+      AeroHardwareKey photoKey() => tester.widget<AeroHardwareKey>(
+        find.byKey(QuickPinScreen.photoButtonKey),
+      );
+      photos.gate = Completer<void>();
+      photos.path = 'photos/p.jpg';
+      await pump(tester);
+      expect(photoKey().onPressed, isNotNull);
+
+      await tester.tap(find.byKey(QuickPinScreen.photoButtonKey));
+      await tester.pump();
+      expect(photoKey().onPressed, isNull);
+      photos.gate!.complete();
+      await tester.pump();
+      await tester.pump();
+      expect(photoKey().label, 'RETAKE');
+      expect(photoKey().onPressed, isNotNull);
+
+      repo.gate = Completer<void>();
+      unawaited(
+        ProviderScope.containerOf(tester.element(find.byType(QuickPinScreen)))
+            .read(pinControllerProvider.notifier)
+            .save(),
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(photoKey().onPressed, isNull);
+      repo.gate!.complete();
+      await tester.pump();
+      await tester.pump();
+      expect(repo.created.single.photoPath, 'photos/p.jpg');
+    });
 
     testWidgets('photo shows in a chrome frame and can be removed', (
       tester,
@@ -584,18 +802,18 @@ void main() {
       expect(find.byKey(QuickPinScreen.photoFrameKey), findsNothing);
 
       photos.path = 'photos/p.jpg';
-      await tester.tap(find.text('Add photo (optional)'));
+      await tester.tap(find.text('ADD PHOTO'));
       await tester.pump();
       await tester.pump();
 
       expect(find.byKey(QuickPinScreen.photoFrameKey), findsOneWidget);
-      expect(find.text('Retake photo'), findsOneWidget);
+      expect(find.text('RETAKE'), findsOneWidget);
 
       await tester.tap(find.byTooltip('Remove photo'));
       await tester.pump();
 
       expect(find.byKey(QuickPinScreen.photoFrameKey), findsNothing);
-      expect(find.text('Add photo (optional)'), findsOneWidget);
+      expect(find.text('ADD PHOTO'), findsOneWidget);
     });
 
     testWidgets('shows the live level and saves with a chosen tag', (
@@ -734,7 +952,7 @@ void main() {
         expect(key.icon, Icons.push_pin);
         expect(key.ledColor, AsfColors.crimsonPulse);
         expect(key.onPressed, isNotNull);
-        expect(find.byType(GelButton), findsOneWidget); // photo button only
+        expect(find.byType(GelButton), findsNothing);
 
         final plate = find.ancestor(
           of: saveKeyFinder(),
