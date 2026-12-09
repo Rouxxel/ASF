@@ -1,4 +1,5 @@
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -7,6 +8,7 @@ import 'package:mobile/core/theme/asf_theme.dart';
 import 'package:mobile/core/theme/motion.dart';
 import 'package:mobile/core/theme/tokens.dart';
 import 'package:mobile/core/theme/widgets/aero_background.dart';
+import 'package:mobile/core/theme/widgets/aero_faceplate.dart';
 import 'package:mobile/core/theme/widgets/aero_lcd_display.dart';
 import 'package:mobile/core/theme/widgets/aero_rotary_knob.dart';
 import 'package:mobile/core/theme/widgets/aero_spectrum_visualizer.dart';
@@ -636,7 +638,84 @@ void main() {
     final deck = tester.getRect(find.byType(AeroCarRadioDeck));
     final vis = tester.getRect(find.byType(AeroSpectrumVisualizer));
     expect(vis.left, greaterThanOrEqualTo(deck.right));
+    final saved = tester.getRect(find.widgetWithText(AeroLcdDisplay, 'SAVED'));
+    expect(saved.left, greaterThanOrEqualTo(deck.right));
   });
+
+  for (final (size, textScale) in const [
+    (Size(400, 800), 1.0),
+    (Size(800, 400), 1.0),
+    (Size(320, 640), 1.3),
+    (Size(640, 320), 1.3),
+  ]) {
+    testWidgets('visualizer faceplate holds full-width toggles and the '
+        'counters at ${size.width.toInt()}x${size.height.toInt()} '
+        'with ${textScale}x text', (tester) async {
+      await pumpWalk(
+        tester,
+        size: size,
+        textScale: textScale,
+        initial: WalkState(
+          status: WalkStatus.running,
+          sessionId: 1,
+          startedAt: DateTime(2026, 1, 1, 12),
+          saved: 12345,
+          rejected: 678,
+        ),
+        clock: () => DateTime(2026, 1, 1, 12),
+      );
+      expect(tester.takeException(), isNull);
+      final visFinder = find.byType(AeroSpectrumVisualizer);
+      final faceplate = find
+          .ancestor(of: visFinder, matching: find.byType(AeroFaceplate))
+          .first;
+      Finder inPanel(Finder finder) =>
+          find.descendant(of: faceplate, matching: finder);
+      final panel = tester.getRect(faceplate);
+      final vis = tester.getRect(visFinder);
+      final spectrum = tester.getRect(
+        inPanel(find.byKey(WalkScreen.spectrumToggleKey)),
+      );
+      final history = tester.getRect(
+        inPanel(find.byKey(WalkScreen.historyToggleKey)),
+      );
+      final saved = tester.getRect(
+        inPanel(find.widgetWithText(AeroLcdDisplay, 'SAVED')),
+      );
+      final rejected = tester.getRect(
+        inPanel(find.widgetWithText(AeroLcdDisplay, 'REJECTED')),
+      );
+
+      // Toggles: one row of two equal cells spanning the panel content.
+      expect(spectrum.top, moreOrLessEquals(history.top, epsilon: 0.5));
+      expect(spectrum.width, moreOrLessEquals(history.width, epsilon: 0.5));
+      expect(spectrum.right, lessThan(history.left));
+      expect(spectrum.left, moreOrLessEquals(vis.left, epsilon: 0.5));
+      expect(history.right, moreOrLessEquals(vis.right, epsilon: 0.5));
+      expect(
+        spectrum.left - panel.left,
+        moreOrLessEquals(panel.right - history.right, epsilon: 0.5),
+      );
+      expect(spectrum.bottom, lessThanOrEqualTo(vis.top));
+      for (final label in ['SPECTRUM', 'HISTORY']) {
+        final paragraph = tester.renderObject<RenderParagraph>(
+          inPanel(find.text(label)),
+        );
+        expect(paragraph.didExceedMaxLines, isFalse, reason: label);
+      }
+
+      // Counters: below the visualizer, side by side, equal widths, inside
+      // the faceplate.
+      expect(saved.top, greaterThanOrEqualTo(vis.bottom));
+      expect(saved.top, moreOrLessEquals(rejected.top, epsilon: 0.5));
+      expect(saved.width, moreOrLessEquals(rejected.width, epsilon: 0.5));
+      expect(saved.right, lessThan(rejected.left));
+      expect(saved.left, moreOrLessEquals(vis.left, epsilon: 0.5));
+      expect(rejected.right, moreOrLessEquals(vis.right, epsilon: 0.5));
+      expect(saved.bottom, lessThanOrEqualTo(panel.bottom));
+      expect(rejected.bottom, lessThanOrEqualTo(panel.bottom));
+    });
+  }
 
   for (final size in const [Size(320, 640), Size(640, 320)]) {
     for (final mode in const ['idle', 'paused', 'vehicle']) {
