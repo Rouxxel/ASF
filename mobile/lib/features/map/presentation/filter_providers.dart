@@ -15,6 +15,7 @@ class MapFilterNotifier extends Notifier<MapFilter> {
   }
 
   /// Adds [window] to the allowed windows, or removes it if already present.
+  /// Selecting a window clears the time range.
   void toggleWindow(TimeWindow window) {
     final next = {...state.windows};
     if (!next.remove(window)) next.add(window);
@@ -28,7 +29,42 @@ class MapFilterNotifier extends Notifier<MapFilter> {
     state = state.copyWith(tags: next);
   }
 
-  /// Clears every restriction.
+  /// Sets the allowed local clock times and clears the time windows.
+  void setTimeRange(TimeOfDayRange range) {
+    state = state.copyWith(timeRange: range, windows: const {});
+  }
+
+  /// Removes the time range restriction.
+  void clearTimeRange() => state = state.copyWith(clearTimeRange: true);
+
+  /// Sets the inclusive local date range; a null end leaves that side open.
+  void setDateRange(DateTime? from, DateTime? to) {
+    state = state.copyWith(
+      fromDate: from,
+      clearFromDate: from == null,
+      toDate: to,
+      clearToDate: to == null,
+    );
+  }
+
+  /// Adds [month] (1 to 12) to the allowed months, or removes it if already
+  /// present.
+  void toggleMonth(int month) {
+    RangeError.checkValueInInterval(month, 1, 12, 'month');
+    final next = {...state.months};
+    if (!next.remove(month)) next.add(month);
+    state = state.copyWith(months: next);
+  }
+
+  /// Sets the allowed kind of day, or allows every day when [kind] is null.
+  void setDayKind(DayKind? kind) {
+    state = kind == null
+        ? state.copyWith(clearDayKind: true)
+        : state.copyWith(dayKind: kind);
+  }
+
+  /// Clears every restriction. The map layer mode is a separate setting and
+  /// is not affected.
   void reset() => state = MapFilter();
 }
 

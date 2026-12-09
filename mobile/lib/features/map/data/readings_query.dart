@@ -72,12 +72,20 @@ Future<List<PairedReading>> queryReadings(
   MapFilter? filter,
 }) async {
   final t = db.soundReadings;
+  // The date range is applied in SQL so fewer rows are loaded. drift stores
+  // DateTime as Unix seconds, so the local-midnight bounds compare as instants
+  // (UTC); the remaining criteria are checked in Dart on the local time.
+  final start = filter?.dateRangeStart?.toUtc();
+  final end = filter?.dateRangeEnd?.toUtc();
   final query = db.select(t)
-    ..where(
-      (r) =>
+    ..where((r) {
+      var where =
           r.latitude.isBetweenValues(bounds.south, bounds.north) &
-          r.longitude.isBetweenValues(bounds.west, bounds.east),
-    )
+          r.longitude.isBetweenValues(bounds.west, bounds.east);
+      if (start != null) where &= r.recordedAt.isBiggerOrEqualValue(start);
+      if (end != null) where &= r.recordedAt.isSmallerThanValue(end);
+      return where;
+    })
     ..orderBy([
       (r) => drift.OrderingTerm.asc(r.recordedAt),
       (r) => drift.OrderingTerm.asc(r.id),
