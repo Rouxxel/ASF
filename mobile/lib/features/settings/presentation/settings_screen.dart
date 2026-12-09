@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/tokens.dart';
 import '../../../core/theme/widgets/aero_background.dart';
+import '../../../core/theme/widgets/aero_button_grid.dart';
 import '../../../core/theme/widgets/aero_hardware_key.dart';
 import '../../../core/theme/widgets/aero_rotary_knob.dart';
 import '../../../core/theme/widgets/aero_slider.dart';
@@ -85,6 +86,15 @@ class SettingsScreen extends ConsumerStatefulWidget {
   /// Key of the calibration reset button.
   static const Key calibrationResetKey = ValueKey('settings.calibrationReset');
 
+  /// Key of the storage threshold pill grid.
+  static const Key thresholdGridKey = ValueKey('settings.thresholdGrid');
+
+  /// Key of the map preset pill grid.
+  static const Key mapPresetGridKey = ValueKey('settings.mapPresetGrid');
+
+  /// Key of the "Open-source licenses" button in the About card.
+  static const Key licensesKey = ValueKey('settings.licenses');
+
   /// Key of the brand mark in the About card.
   static const Key brandMarkKey = ValueKey('settings.brandMark');
 
@@ -166,10 +176,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     _Section(
                       title: 'STORAGE THRESHOLD',
                       subtitle: 'Warn when 3D scans use more than this.',
-                      child: Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
+                      child: AeroButtonGrid(
+                        key: SettingsScreen.thresholdGridKey,
+                        rows: AeroButtonGrid.chunk([
                           for (final option in storageThresholdOptions)
                             AeroToggle(
                               key: ValueKey('threshold-$option'),
@@ -179,7 +188,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                   .read(storageThresholdBytesProvider.notifier)
                                   .setThreshold(option),
                             ),
-                        ],
+                        ]),
                       ),
                     ),
                     const SizedBox(height: 16),
@@ -189,36 +198,35 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           'Offset added to every measured level. Turn the '
                           'knob or drag it up and down; double-tap resets.',
                       child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          Listener(
-                            onPointerDown: (_) => _setKnobHeld(true),
-                            onPointerUp: (_) => _setKnobHeld(false),
-                            onPointerCancel: (_) => _setKnobHeld(false),
-                            child: AeroRotaryKnob(
-                              key: SettingsScreen.calibrationKnobKey,
-                              value: offset,
-                              min: minMicCalibrationOffsetDb,
-                              max: maxMicCalibrationOffsetDb,
-                              step: micCalibrationOffsetStepDb,
-                              label: 'OFFSET',
-                              formatter: calibrationLabel,
-                              onChanged: setOffset,
-                              onReset: () =>
-                                  setOffset(defaultMicCalibrationOffsetDb),
+                          Center(
+                            child: Listener(
+                              onPointerDown: (_) => _setKnobHeld(true),
+                              onPointerUp: (_) => _setKnobHeld(false),
+                              onPointerCancel: (_) => _setKnobHeld(false),
+                              child: AeroRotaryKnob(
+                                key: SettingsScreen.calibrationKnobKey,
+                                value: offset,
+                                min: minMicCalibrationOffsetDb,
+                                max: maxMicCalibrationOffsetDb,
+                                step: micCalibrationOffsetStepDb,
+                                label: 'OFFSET',
+                                formatter: calibrationLabel,
+                                onChanged: setOffset,
+                                onReset: () =>
+                                    setOffset(defaultMicCalibrationOffsetDb),
+                              ),
                             ),
                           ),
                           const SizedBox(height: 12),
-                          GelButton(
+                          _WideGelButton(
                             key: SettingsScreen.calibrationResetKey,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 20,
-                              vertical: 10,
-                            ),
+                            label: 'Reset to 0 dB',
                             onPressed: offset == defaultMicCalibrationOffsetDb
                                 ? null
                                 : () =>
                                       setOffset(defaultMicCalibrationOffsetDb),
-                            child: const _SingleLine('Reset to 0 dB'),
                           ),
                         ],
                       ),
@@ -227,10 +235,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     _Section(
                       title: 'VISUALIZER MODE',
                       subtitle: 'How the Walk screen draws the live audio.',
-                      child: Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
+                      child: AeroButtonGrid(
+                        rows: AeroButtonGrid.chunk([
                           for (final option in VisualizerMode.values)
                             AeroToggle(
                               key: ValueKey('visualizer-${option.name}'),
@@ -243,7 +249,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                   .read(visualizerModeProvider.notifier)
                                   .setMode(option),
                             ),
-                        ],
+                        ]),
                       ),
                     ),
                     const SizedBox(height: 16),
@@ -375,7 +381,7 @@ class _MapColorsSection extends ConsumerWidget {
   }
 }
 
-/// Preset pills in a two- or three-column grid, each with a strip of its
+/// Preset pills in the shared two-column grid, each with a strip of its
 /// four colors.
 class _PresetGrid extends StatelessWidget {
   const _PresetGrid({
@@ -391,57 +397,33 @@ class _PresetGrid extends StatelessWidget {
 
   final ValueChanged<MapPalettePreset> onSelected;
 
-  static const double _gap = 8;
-
   @override
   Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final columns = constraints.maxWidth >= 420 ? 3 : 2;
-        final cellWidth =
-            ((constraints.maxWidth - _gap * (columns - 1)) / columns)
-                .floorToDouble();
-        return Wrap(
-          spacing: _gap,
-          runSpacing: _gap + 4,
-          children: [
-            for (final preset in MapPalettePreset.values)
-              SizedBox(
-                width: cellWidth,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    // The pill fills its cell; a label too long for it
-                    // scales the pill down instead of wrapping.
-                    FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: ConstrainedBox(
-                        constraints: BoxConstraints(minWidth: cellWidth),
-                        child: IntrinsicWidth(
-                          child: AeroToggle(
-                            key: SettingsScreen.mapPresetKey(preset),
-                            value: preset == selected,
-                            label: preset.label,
-                            onChanged: (_) => onSelected(preset),
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 14),
-                      child: _SwatchStrip(
-                        colors: (preset.palette ?? custom).colors,
-                        height: 5,
-                      ),
-                    ),
-                  ],
+    return AeroButtonGrid(
+      key: SettingsScreen.mapPresetGridKey,
+      rows: AeroButtonGrid.chunk([
+        for (final preset in MapPalettePreset.values)
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              AeroToggle(
+                key: SettingsScreen.mapPresetKey(preset),
+                value: preset == selected,
+                label: preset.label,
+                onChanged: (_) => onSelected(preset),
+              ),
+              const SizedBox(height: 4),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                child: _SwatchStrip(
+                  colors: (preset.palette ?? custom).colors,
+                  height: 5,
                 ),
               ),
-          ],
-        );
-      },
+            ],
+          ),
+      ]),
     );
   }
 }
@@ -801,12 +783,38 @@ class _AboutCard extends StatelessWidget {
             style: muted,
           ),
           const SizedBox(height: 12),
-          GelButton(
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+          _WideGelButton(
+            key: SettingsScreen.licensesKey,
+            label: 'Open-source licenses',
             onPressed: () => showLicensePage(context: context),
-            child: const _SingleLine('Open-source licenses'),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// [GelButton] spanning the full width, its label centred on one line.
+class _WideGelButton extends StatelessWidget {
+  const _WideGelButton({
+    super.key,
+    required this.label,
+    required this.onPressed,
+  });
+
+  final String label;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: double.infinity,
+      child: GelButton(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+        onPressed: onPressed,
+        // GelButton shrink-wraps its label; the Center stretches it across
+        // the button so the label sits in the middle.
+        child: Center(heightFactor: 1, child: _SingleLine(label)),
       ),
     );
   }

@@ -9,6 +9,7 @@ import 'package:mobile/core/theme/widgets/aero_rotary_knob.dart';
 import 'package:mobile/core/theme/widgets/aero_slider.dart';
 import 'package:mobile/core/theme/widgets/aero_toggle.dart';
 import 'package:mobile/core/theme/widgets/aero_top_bar.dart';
+import 'package:mobile/core/theme/widgets/glass_panel.dart';
 import 'package:mobile/features/map/domain/db_color_scale.dart';
 import 'package:mobile/features/map/domain/map_palette.dart';
 import 'package:mobile/features/settings/data/settings_repository.dart';
@@ -223,6 +224,120 @@ void main() {
     );
     expect(find.textContaining('documentation/ASSETS.md'), findsOneWidget);
     expect(find.text('Open-source licenses'), findsOneWidget);
+  });
+
+  group('layout', () {
+    const tolerance = 0.5;
+
+    Rect rectOf(WidgetTester tester, Finder finder) => tester.getRect(finder);
+
+    /// Content rect of the glass panel around [finder] (panel minus its 1 px
+    /// rim and 16 px padding).
+    Rect panelContent(WidgetTester tester, Finder finder) {
+      final panel = find.ancestor(
+        of: finder,
+        matching: find.byType(GlassPanel),
+      );
+      return tester.getRect(panel.first).deflate(17);
+    }
+
+    void expectFullWidth(WidgetTester tester, Finder finder) {
+      final rect = rectOf(tester, finder);
+      final content = panelContent(tester, finder);
+      expect(rect.left, moreOrLessEquals(content.left, epsilon: tolerance));
+      expect(rect.right, moreOrLessEquals(content.right, epsilon: tolerance));
+    }
+
+    for (final size in const [Size(320, 640), Size(640, 320)]) {
+      final name = '${size.width.toInt()}x${size.height.toInt()}';
+
+      testWidgets('threshold pills form a 2-column equal grid at $name', (
+        tester,
+      ) async {
+        await pumpSettings(tester, size: size);
+        final rects = [
+          for (final option in storageThresholdOptions)
+            rectOf(tester, find.byKey(ValueKey('threshold-$option'))),
+        ];
+        expect(rects, hasLength(4));
+        for (final r in rects) {
+          expect(r.width, moreOrLessEquals(rects.first.width, epsilon: 0.01));
+          expect(r.height, moreOrLessEquals(rects.first.height, epsilon: 0.01));
+        }
+        // Row 1: 500 MB | 1 GB, row 2: 2 GB | 5 GB, columns aligned.
+        expect(rects[0].top, moreOrLessEquals(rects[1].top, epsilon: 0.01));
+        expect(rects[2].top, moreOrLessEquals(rects[3].top, epsilon: 0.01));
+        expect(rects[2].top, greaterThan(rects[0].bottom));
+        expect(rects[0].left, moreOrLessEquals(rects[2].left, epsilon: 0.01));
+        expect(rects[1].left, moreOrLessEquals(rects[3].left, epsilon: 0.01));
+        // The grid fills the panel width.
+        final content = panelContent(
+          tester,
+          find.byKey(SettingsScreen.thresholdGridKey),
+        );
+        expect(
+          rects[0].left,
+          moreOrLessEquals(content.left, epsilon: tolerance),
+        );
+        expect(
+          rects[1].right,
+          moreOrLessEquals(content.right, epsilon: tolerance),
+        );
+      });
+
+      testWidgets('map presets form a 2-column equal grid at $name', (
+        tester,
+      ) async {
+        await pumpSettings(tester, size: size);
+        final rects = [
+          for (final preset in MapPalettePreset.values)
+            rectOf(tester, find.byKey(SettingsScreen.mapPresetKey(preset))),
+        ];
+        for (var i = 0; i < rects.length; i++) {
+          expect(
+            rects[i].width,
+            moreOrLessEquals(rects.first.width, epsilon: 0.01),
+          );
+          expect(
+            rects[i].left,
+            moreOrLessEquals(rects[i % 2].left, epsilon: 0.01),
+          );
+        }
+        expect(rects[1].left, greaterThan(rects[0].right));
+        expect(rects[2].top, greaterThan(rects[0].bottom));
+      });
+
+      testWidgets('knob is centred and reset spans the panel at $name', (
+        tester,
+      ) async {
+        await pumpSettings(tester, size: size);
+        final knob = find.byKey(SettingsScreen.calibrationKnobKey);
+        final panel = tester.getRect(
+          find.ancestor(of: knob, matching: find.byType(GlassPanel)).first,
+        );
+        expect(
+          tester.getCenter(knob).dx,
+          moreOrLessEquals(panel.center.dx, epsilon: tolerance),
+        );
+        expectFullWidth(tester, find.byKey(SettingsScreen.calibrationResetKey));
+      });
+
+      testWidgets('licenses button spans the About card at $name', (
+        tester,
+      ) async {
+        await pumpSettings(tester, size: size);
+        final licenses = find.byKey(SettingsScreen.licensesKey);
+        expect(
+          find.descendant(
+            of: licenses,
+            matching: find.text('Open-source licenses'),
+          ),
+          findsOneWidget,
+        );
+        expectFullWidth(tester, licenses);
+        expectFullWidth(tester, find.byKey(SettingsScreen.mapResetKey));
+      });
+    }
   });
 
   for (final size in const [Size(320, 640), Size(640, 320)]) {
