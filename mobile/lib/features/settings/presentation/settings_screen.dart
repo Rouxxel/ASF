@@ -769,7 +769,7 @@ class _AboutCard extends StatelessWidget {
                     Semantics(
                       header: true,
                       child: Text(
-                        'ABOUR',
+                        'ABOUT',
                         style: textTheme.titleMedium?.copyWith(
                           color: AsfColors.textPrimary,
                           shadows: AsfShadows.text,
