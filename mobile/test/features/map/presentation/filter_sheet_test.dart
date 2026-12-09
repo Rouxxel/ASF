@@ -444,8 +444,54 @@ void _timeDateTests() {
         }
       });
 
-      testWidgets('DATE LCD sits right-aligned in the DATE title row at '
-          '$name', (tester) async {
+      testWidgets('time and date LCDs span the content width at $name', (
+        tester,
+      ) async {
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.platformDispatcher.clearAllTestValues);
+        final container = await _pump(tester, size: size);
+        container.read(mapFilterProvider.notifier)
+          ..setTimeRange(TimeOfDayRange(startMinutes: 1320, endMinutes: 180))
+          ..setDateRange(DateTime(2026, 12, 1), DateTime(2026, 12, 31));
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+
+        final timeGrid = tester.getRect(find.byKey(FilterSheet.timeGridKey));
+        final dateGrid = tester.getRect(find.byKey(FilterSheet.dateGridKey));
+        for (final key in [FilterSheet.timeLcdKey, FilterSheet.dateLcdKey]) {
+          final lcd = tester.getRect(find.byKey(key));
+          for (final grid in [timeGrid, dateGrid]) {
+            expect(lcd.left, closeTo(grid.left, 0.01), reason: '$key');
+            expect(lcd.right, closeTo(grid.right, 0.01), reason: '$key');
+          }
+          final value = _lcdValue(tester, key);
+          final text = find.descendant(
+            of: find.byKey(key),
+            matching: find.text(value),
+          );
+          final paragraph = tester.renderObject<RenderParagraph>(text);
+          expect(paragraph.didExceedMaxLines, isFalse, reason: '$key');
+          expect(
+            paragraph.size.width,
+            greaterThanOrEqualTo(
+              paragraph.getMaxIntrinsicWidth(double.infinity) - 0.01,
+            ),
+            reason: '$key',
+          );
+          final textRect = tester.getRect(text);
+          // Left-aligned in the well, past the bezel and padding.
+          expect(
+            textRect.left,
+            closeTo(lcd.left + 3 + 12, 0.5),
+            reason: '$key',
+          );
+          expect(textRect.right, lessThanOrEqualTo(lcd.right), reason: '$key');
+        }
+        expect(_lcdValue(tester, FilterSheet.timeLcdKey), '22:00 - 03:00');
+      });
+
+      testWidgets('DATE LCD sits below the DATE title and above the presets '
+          'at $name', (tester) async {
         tester.platformDispatcher.textScaleFactorTestValue = scale;
         addTearDown(tester.platformDispatcher.clearAllTestValues);
         final container = await _pump(tester, size: size);
@@ -461,38 +507,29 @@ void _timeDateTests() {
             of: lcdFinder,
             matching: find.byKey(FilterSheet.dateTitleRowKey),
           ),
-          findsOneWidget,
+          findsNothing,
         );
         final lcd = tester.getRect(lcdFinder);
-        final title = tester.getRect(find.text('DATE'));
-        final row = tester.getRect(find.byKey(FilterSheet.dateTitleRowKey));
-        final content = tester.getRect(find.byKey(FilterSheet.layerSwitchKey));
-        expect(lcd.center.dy, closeTo(title.center.dy, 1));
-        expect(lcd.left, greaterThan(title.right));
-        expect(lcd.right, closeTo(content.right, 0.01));
-        expect(lcd.top, greaterThanOrEqualTo(row.top - 0.01));
-        expect(lcd.bottom, lessThanOrEqualTo(row.bottom + 0.01));
+        final title = tester.getRect(find.byKey(FilterSheet.dateTitleRowKey));
         expect(
-          row.bottom,
+          tester.getRect(find.text('DATE')).bottom,
+          lessThanOrEqualTo(lcd.top),
+        );
+        expect(title.bottom, lessThanOrEqualTo(lcd.top));
+        expect(
+          lcd.bottom,
           lessThanOrEqualTo(tester.getRect(find.byKey(_dateRows[0][0])).top),
         );
 
         final value = _lcdValue(tester, FilterSheet.dateLcdKey);
         if (size.width >= 800) {
           expect(value, '01 Dec 2026 - 31 Dec 2026');
-        } else if (size.width <= 320) {
-          expect(value, '01.12.26 - 31.12.26');
+        } else {
+          expect(
+            value,
+            anyOf('01 Dec 2026 - 31 Dec 2026', '01.12.26 - 31.12.26'),
+          );
         }
-        final text = find.descendant(of: lcdFinder, matching: find.text(value));
-        final paragraph = tester.renderObject<RenderParagraph>(text);
-        expect(paragraph.didExceedMaxLines, isFalse);
-        expect(
-          paragraph.size.width,
-          greaterThanOrEqualTo(
-            paragraph.getMaxIntrinsicWidth(double.infinity) - 0.01,
-          ),
-        );
-        expect(tester.getRect(text).right, lessThanOrEqualTo(lcd.right));
       });
     }
 

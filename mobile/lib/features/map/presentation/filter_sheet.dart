@@ -261,8 +261,8 @@ String formatFilterDayShort(DateTime? day) => day == null
 /// preference that Reset leaves alone), then the filter controls in groups
 /// split by crimson hairlines: a hardware MAX LOUDNESS slider; TIME OF DAY
 /// (part-of-day pills, a Custom range toggle and FROM/TO keys with a range
-/// LCD that stay visible but inert until Custom range is on), DATE (presets,
-/// with the date range LCD in the title row), MONTHS and DAYS; SPOT TAGS
+/// LCD that stay visible but inert until Custom range is on), DATE (a
+/// full-width date range LCD above the presets), MONTHS and DAYS; SPOT TAGS
 /// pills. Every group of pills is a [AeroButtonGrid]. A full-width RESET
 /// hardware key closes the sheet.
 class FilterSheet extends ConsumerStatefulWidget {
@@ -302,11 +302,10 @@ class FilterSheet extends ConsumerStatefulWidget {
   /// Key of the LCD showing the custom time range.
   static const Key timeLcdKey = ValueKey('filter-time-lcd');
 
-  /// Key of the LCD showing the date range, right-aligned in the DATE title
-  /// row.
+  /// Key of the full-width LCD showing the date range, below the DATE title.
   static const Key dateLcdKey = ValueKey('filter-date-lcd');
 
-  /// Key of the DATE title row.
+  /// Key of the DATE title.
   static const Key dateTitleRowKey = ValueKey('filter-date-title');
 
   /// Key of the [Opacity] dimming the time range LCD while Custom range is
@@ -640,35 +639,31 @@ class _FilterSheetState extends ConsumerState<FilterSheet> {
                             Opacity(
                               key: FilterSheet.timeLcdDimKey,
                               opacity: customOn ? 1 : FilterSheet.inertOpacity,
-                              child: AeroLcdDisplay(
-                                key: FilterSheet.timeLcdKey,
-                                label: 'RANGE',
-                                value:
-                                    '${formatFilterMinutes(startMinutes)} - '
-                                    '${formatFilterMinutes(endMinutes)}',
-                                glowColor: !customOn
-                                    ? AsfColors.textMuted
-                                    : range == null
-                                    ? AsfColors.amberPeak
-                                    : AsfColors.phosphorEmerald,
-                                valueFontSize: 18,
+                              child: SizedBox(
+                                width: double.infinity,
+                                child: AeroLcdDisplay(
+                                  key: FilterSheet.timeLcdKey,
+                                  label: 'RANGE',
+                                  value:
+                                      '${formatFilterMinutes(startMinutes)} - '
+                                      '${formatFilterMinutes(endMinutes)}',
+                                  glowColor: !customOn
+                                      ? AsfColors.textMuted
+                                      : range == null
+                                      ? AsfColors.amberPeak
+                                      : AsfColors.phosphorEmerald,
+                                  valueFontSize: 18,
+                                ),
                               ),
                             ),
                             const SizedBox(height: 16),
-                            Row(
+                            KeyedSubtree(
                               key: FilterSheet.dateTitleRowKey,
-                              children: [
-                                sectionLabel('DATE'),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: _DateLcd(
-                                    from: filter.fromDate,
-                                    to: filter.toDate,
-                                  ),
-                                ),
-                              ],
+                              child: sectionLabel('DATE'),
                             ),
                             const SizedBox(height: 8),
+                            _DateLcd(from: filter.fromDate, to: filter.toDate),
+                            const SizedBox(height: AeroButtonGrid.gap),
                             AeroButtonGrid(
                               key: FilterSheet.dateGridKey,
                               rows: AeroButtonGrid.chunk([
@@ -751,9 +746,9 @@ class _FilterSheetState extends ConsumerState<FilterSheet> {
   }
 }
 
-/// Date range LCD of the DATE title row: `DD Mon YYYY - DD Mon YYYY`, or
-/// `DD.MM.YY - DD.MM.YY` when the long form does not fit, right-aligned and
-/// scaled down rather than wrapped.
+/// Full-width date range LCD below the DATE title: `DD Mon YYYY - DD Mon
+/// YYYY`, or `DD.MM.YY - DD.MM.YY` when the long form does not fit,
+/// left-aligned and scaled down rather than wrapped.
 class _DateLcd extends StatelessWidget {
   const _DateLcd({required this.from, required this.to});
 
@@ -795,8 +790,8 @@ class _DateLcd extends StatelessWidget {
           }
           painter.dispose();
         }
-        return Align(
-          alignment: AlignmentDirectional.centerEnd,
+        return SizedBox(
+          width: double.infinity,
           child: AeroLcdDisplay(
             key: FilterSheet.dateLcdKey,
             value: value,
