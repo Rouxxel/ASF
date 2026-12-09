@@ -127,6 +127,132 @@ String _lcdValue(WidgetTester tester, Key key) =>
 bool _isOn(WidgetTester tester, Key key) =>
     tester.widget<AeroToggle>(find.byKey(key)).value;
 
+/// Asserts that FROM, TO and the time range LCD are shown and, unless
+/// [enabled], inert and dimmed with an empty range.
+void _expectTimeControls(WidgetTester tester, {required bool enabled}) {
+  for (final key in [FilterSheet.timeFromKey, FilterSheet.timeToKey]) {
+    expect(find.byKey(key), findsOneWidget, reason: '$key');
+    final hardwareKey = tester.widget<AeroHardwareKey>(find.byKey(key));
+    expect(hardwareKey.onPressed != null, enabled, reason: '$key');
+    if (!enabled) expect(hardwareKey.active, isFalse, reason: '$key');
+  }
+  final lcd = tester.widget<AeroLcdDisplay>(find.byKey(FilterSheet.timeLcdKey));
+  final dim = tester.widget<Opacity>(find.byKey(FilterSheet.timeLcdDimKey));
+  expect(
+    find.descendant(
+      of: find.byKey(FilterSheet.timeLcdDimKey),
+      matching: find.byKey(FilterSheet.timeLcdKey),
+    ),
+    findsOneWidget,
+  );
+  if (enabled) {
+    expect(dim.opacity, 1);
+    expect(lcd.glowColor, isNot(AsfColors.textMuted));
+  } else {
+    expect(dim.opacity, lessThan(1));
+    expect(lcd.glowColor, AsfColors.textMuted);
+    expect(lcd.value, '--:-- - --:--');
+  }
+}
+
+const _windowKeys = [
+  Key('filter-window-morning'),
+  Key('filter-window-afternoon'),
+  Key('filter-window-evening'),
+  Key('filter-window-night'),
+];
+
+/// Rows of the TIME OF DAY grid: 2x2 chips, Custom range, FROM | TO.
+final _timeRows = [
+  [_windowKeys[0], _windowKeys[1]],
+  [_windowKeys[2], _windowKeys[3]],
+  [FilterSheet.customTimeKey],
+  [FilterSheet.timeFromKey, FilterSheet.timeToKey],
+];
+
+/// Rows of the DATE grid: 2x2 presets, then Custom.
+final _dateRows = [
+  [
+    FilterSheet.datePresetKey(FilterDatePreset.allTime),
+    FilterSheet.datePresetKey(FilterDatePreset.last7Days),
+  ],
+  [
+    FilterSheet.datePresetKey(FilterDatePreset.thisMonth),
+    FilterSheet.datePresetKey(FilterDatePreset.thisYear),
+  ],
+  [FilterSheet.datePresetKey(FilterDatePreset.custom)],
+];
+
+/// Rows of the SPOT TAGS grid: two per row, an odd last tag alone.
+final _tagRows = [
+  for (var i = 0; i < SpotTag.presets.length; i += 2)
+    [
+      for (final tag in SpotTag.presets.skip(i).take(2))
+        Key('filter-tag-${tag.label}'),
+    ],
+];
+
+/// Rows of the MONTHS grid: three per row.
+final _monthRows = [
+  for (var row = 0; row < 4; row++)
+    [for (var col = 1; col <= 3; col++) FilterSheet.monthKey(row * 3 + col)],
+];
+
+/// Asserts that the cells with the keys in [rows] form an aligned grid of
+/// equal-width cells filling the content width (the width of the layer
+/// switch), with one gap size between cells and rows. A row with fewer
+/// cells spans the full width. Rows listed in [sameHeightRows] share one
+/// cell height.
+void _expectGrid(
+  WidgetTester tester,
+  List<List<Key>> rows, {
+  required int columns,
+  required List<int> sameHeightRows,
+}) {
+  Rect rect(Key key) => tester.getRect(find.byKey(key));
+  final content = tester.getRect(find.byKey(FilterSheet.layerSwitchKey));
+  final full = rows.firstWhere((row) => row.length == columns);
+  final cellWidth = rect(full.first).width;
+  final gap = rect(full[1]).left - rect(full[0]).right;
+  expect(gap, greaterThan(0));
+  for (var r = 0; r < rows.length; r++) {
+    final cells = [for (final key in rows[r]) rect(key)];
+    expect(rows[r].length, lessThanOrEqualTo(columns));
+    // Fills the width, edge to edge.
+    expect(cells.first.left, closeTo(content.left, 0.01), reason: 'row $r');
+    expect(cells.last.right, closeTo(content.right, 0.01), reason: 'row $r');
+    final width = (content.width - gap * (cells.length - 1)) / cells.length;
+    for (var c = 0; c < cells.length; c++) {
+      final cell = cells[c];
+      expect(cell.top, closeTo(cells.first.top, 0.01), reason: 'row $r');
+      expect(cell.height, closeTo(cells.first.height, 0.01), reason: 'row $r');
+      expect(cell.width, closeTo(width, 0.01), reason: 'row $r col $c');
+      if (rows[r].length == columns) {
+        expect(cell.width, closeTo(cellWidth, 0.01), reason: 'row $r');
+        expect(
+          cell.left,
+          closeTo(rect(full[c]).left, 0.01),
+          reason: 'row $r col $c is not aligned',
+        );
+      }
+      if (c > 0) {
+        expect(cell.left - cells[c - 1].right, closeTo(gap, 0.01));
+      }
+    }
+    if (r > 0) {
+      expect(
+        cells.first.top - rect(rows[r - 1].first).bottom,
+        closeTo(gap, 0.01),
+        reason: 'row gap above row $r',
+      );
+    }
+  }
+  final height = rect(rows[sameHeightRows.first].first).height;
+  for (final r in sameHeightRows) {
+    expect(rect(rows[r].first).height, closeTo(height, 0.01), reason: '$r');
+  }
+}
+
 /// Time picker returning queued answers and recording the initial times.
 class _FakeTimePicker {
   _FakeTimePicker(this.answers);
@@ -275,7 +401,135 @@ void _timeDateTests() {
     });
   }
 
+  group('button grids', () {
+    for (final (size, scale) in const [
+      (Size(800, 1600), 1.0),
+      (Size(320, 640), 1.3),
+      (Size(640, 320), 1.3),
+    ]) {
+      final name =
+          '${size.width.toInt()}x${size.height.toInt()} with '
+          '${scale}x text';
+
+      testWidgets('every button group is an aligned grid at $name', (
+        tester,
+      ) async {
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.platformDispatcher.clearAllTestValues);
+        await _pump(tester, size: size);
+        expect(tester.takeException(), isNull);
+        _expectGrid(tester, _timeRows, columns: 2, sameHeightRows: [0, 1, 2]);
+        _expectGrid(tester, _dateRows, columns: 2, sameHeightRows: [0, 1, 2]);
+        _expectGrid(
+          tester,
+          _tagRows,
+          columns: 2,
+          sameHeightRows: [for (var r = 0; r < _tagRows.length; r++) r],
+        );
+        expect(_tagRows.last, hasLength(SpotTag.presets.length.isOdd ? 1 : 2));
+        _expectGrid(
+          tester,
+          _monthRows,
+          columns: 3,
+          sameHeightRows: [0, 1, 2, 3],
+        );
+        // With room to spare nothing scales, so chips, presets and tags
+        // also share one height across groups. (Each group scales on its
+        // own when a label does not fit.)
+        if (size.width >= 800) {
+          final chip = tester.getRect(find.byKey(_windowKeys.first)).height;
+          for (final key in [_dateRows.first.first, _tagRows.first.first]) {
+            expect(tester.getRect(find.byKey(key)).height, closeTo(chip, 0.01));
+          }
+        }
+      });
+
+      testWidgets('DATE LCD sits right-aligned in the DATE title row at '
+          '$name', (tester) async {
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.platformDispatcher.clearAllTestValues);
+        final container = await _pump(tester, size: size);
+        container
+            .read(mapFilterProvider.notifier)
+            .setDateRange(DateTime(2026, 12, 1), DateTime(2026, 12, 31));
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+
+        final lcdFinder = find.byKey(FilterSheet.dateLcdKey);
+        expect(
+          find.ancestor(
+            of: lcdFinder,
+            matching: find.byKey(FilterSheet.dateTitleRowKey),
+          ),
+          findsOneWidget,
+        );
+        final lcd = tester.getRect(lcdFinder);
+        final title = tester.getRect(find.text('DATE'));
+        final row = tester.getRect(find.byKey(FilterSheet.dateTitleRowKey));
+        final content = tester.getRect(find.byKey(FilterSheet.layerSwitchKey));
+        expect(lcd.center.dy, closeTo(title.center.dy, 1));
+        expect(lcd.left, greaterThan(title.right));
+        expect(lcd.right, closeTo(content.right, 0.01));
+        expect(lcd.top, greaterThanOrEqualTo(row.top - 0.01));
+        expect(lcd.bottom, lessThanOrEqualTo(row.bottom + 0.01));
+        expect(
+          row.bottom,
+          lessThanOrEqualTo(tester.getRect(find.byKey(_dateRows[0][0])).top),
+        );
+
+        final value = _lcdValue(tester, FilterSheet.dateLcdKey);
+        if (size.width >= 800) {
+          expect(value, '01 Dec 2026 - 31 Dec 2026');
+        } else if (size.width <= 320) {
+          expect(value, '01.12.26 - 31.12.26');
+        }
+        final text = find.descendant(of: lcdFinder, matching: find.text(value));
+        final paragraph = tester.renderObject<RenderParagraph>(text);
+        expect(paragraph.didExceedMaxLines, isFalse);
+        expect(
+          paragraph.size.width,
+          greaterThanOrEqualTo(
+            paragraph.getMaxIntrinsicWidth(double.infinity) - 0.01,
+          ),
+        );
+        expect(tester.getRect(text).right, lessThanOrEqualTo(lcd.right));
+      });
+    }
+
+    test('short day format', () {
+      expect(formatFilterDayShort(DateTime(2026, 12, 1)), '01.12.26');
+      expect(formatFilterDayShort(DateTime(2005, 3, 9)), '09.03.05');
+      expect(formatFilterDayShort(null), '--');
+    });
+  });
+
   group('time of day', () {
+    testWidgets('FROM, TO and the range LCD are always shown, inert until '
+        'Custom range is on', (tester) async {
+      final picker = _FakeTimePicker([const TimeOfDay(hour: 7, minute: 0)]);
+      final container = await _pump(
+        tester,
+        overrides: [filterTimePickerProvider.overrideWithValue(picker.call)],
+      );
+      _expectTimeControls(tester, enabled: false);
+      final from = find.byKey(FilterSheet.timeFromKey);
+      await tester.ensureVisible(from);
+      await tester.pump();
+      await tester.tap(from, warnIfMissed: false);
+      await tester.pump();
+      expect(picker.initials, isEmpty);
+      expect(container.read(mapFilterProvider).timeRange, isNull);
+
+      await _tap(tester, FilterSheet.customTimeKey);
+      _expectTimeControls(tester, enabled: true);
+      expect(_lcdValue(tester, FilterSheet.timeLcdKey), '--:-- - --:--');
+      await _tap(tester, FilterSheet.timeFromKey);
+      expect(picker.initials, hasLength(1));
+      expect(_lcdValue(tester, FilterSheet.timeLcdKey), '07:00 - --:--');
+
+      await _tap(tester, FilterSheet.customTimeKey);
+      _expectTimeControls(tester, enabled: false);
+    });
     testWidgets('custom FROM and TO set the range and clear the chips', (
       tester,
     ) async {
@@ -287,7 +541,7 @@ void _timeDateTests() {
         tester,
         overrides: [filterTimePickerProvider.overrideWithValue(picker.call)],
       );
-      expect(find.byKey(FilterSheet.timeFromKey), findsNothing);
+      _expectTimeControls(tester, enabled: false);
 
       await _tap(tester, const Key('filter-window-night'));
       expect(container.read(mapFilterProvider).windows, {TimeWindow.night});
@@ -365,8 +619,7 @@ void _timeDateTests() {
       expect(filter.timeRange, isNull);
       expect(filter.windows, {TimeWindow.morning});
       expect(_isOn(tester, FilterSheet.customTimeKey), isFalse);
-      expect(find.byKey(FilterSheet.timeFromKey), findsNothing);
-      expect(find.byKey(FilterSheet.timeLcdKey), findsNothing);
+      _expectTimeControls(tester, enabled: false);
     });
 
     testWidgets('a chip also cancels a half-picked custom range', (
@@ -382,7 +635,7 @@ void _timeDateTests() {
       await _tap(tester, const Key('filter-window-evening'));
       expect(container.read(mapFilterProvider).windows, {TimeWindow.evening});
       expect(_isOn(tester, FilterSheet.customTimeKey), isFalse);
-      expect(find.byKey(FilterSheet.timeFromKey), findsNothing);
+      _expectTimeControls(tester, enabled: false);
     });
 
     testWidgets('switching Custom range off clears the range', (tester) async {
@@ -395,7 +648,7 @@ void _timeDateTests() {
       await _tap(tester, FilterSheet.customTimeKey);
       expect(container.read(mapFilterProvider).timeRange, isNull);
       expect(_isOn(tester, FilterSheet.customTimeKey), isFalse);
-      expect(find.byKey(FilterSheet.timeFromKey), findsNothing);
+      _expectTimeControls(tester, enabled: false);
     });
 
     testWidgets('default picker is the themed 24 h Material picker', (
@@ -613,7 +866,7 @@ void _timeDateTests() {
     expect(container.read(mapFilterProvider), MapFilter());
     expect(_layerMode(container), MapLayerMode.off);
     expect(_isOn(tester, FilterSheet.customTimeKey), isFalse);
-    expect(find.byKey(FilterSheet.timeFromKey), findsNothing);
+    _expectTimeControls(tester, enabled: false);
     expect(
       _isOn(tester, FilterSheet.datePresetKey(FilterDatePreset.allTime)),
       isTrue,
@@ -742,8 +995,7 @@ void main() {
       container.read(mapFilterProvider.notifier).toggleWindow(TimeWindow.night);
       await tester.pump();
 
-      await tester.tap(find.byKey(const Key('filter-reset')));
-      await tester.pump();
+      await _tap(tester, FilterSheet.resetKey);
       expect(container.read(mapFilterProvider), MapFilter());
       expect(_layerMode(container), MapLayerMode.dots);
     });
@@ -798,8 +1050,7 @@ void main() {
     await tester.pump();
     expect(container.read(mapFilterProvider).isActive, isTrue);
 
-    await tester.tap(find.byKey(const Key('filter-reset')));
-    await tester.pump();
+    await _tap(tester, FilterSheet.resetKey);
     expect(container.read(mapFilterProvider), MapFilter());
   });
 
@@ -908,6 +1159,42 @@ void main() {
         _expectToggleNotTruncated(tester, FilterSheet.datePresetKey(preset));
       }
       _expectToggleNotTruncated(tester, FilterSheet.customTimeKey);
+      for (final key in _windowKeys) {
+        _expectToggleNotTruncated(tester, key);
+      }
+      for (final row in _tagRows) {
+        for (final key in row) {
+          _expectToggleNotTruncated(tester, key);
+        }
+      }
+      // Scroll to each section; nothing overflows on the way.
+      for (final key in [
+        FilterSheet.layerSwitchKey,
+        const Key('filter-max-db'),
+        FilterSheet.timeLcdKey,
+        FilterSheet.dateLcdKey,
+        FilterSheet.monthGridKey,
+        FilterSheet.dayKindSwitchKey,
+        FilterSheet.tagGridKey,
+      ]) {
+        await tester.ensureVisible(find.byKey(key));
+        await tester.pump();
+        expect(tester.takeException(), isNull, reason: '$key');
+      }
+      final dateValue = find.descendant(
+        of: find.byKey(FilterSheet.dateLcdKey),
+        matching: find.text(_lcdValue(tester, FilterSheet.dateLcdKey)),
+      );
+      expect(
+        tester.renderObject<RenderParagraph>(dateValue).didExceedMaxLines,
+        isFalse,
+      );
+      expect(
+        tester.getRect(dateValue).right,
+        lessThanOrEqualTo(
+          tester.getRect(find.byKey(FilterSheet.dateLcdKey)).right,
+        ),
+      );
 
       final reset = find.byKey(const Key('filter-reset'));
       await tester.ensureVisible(reset);
