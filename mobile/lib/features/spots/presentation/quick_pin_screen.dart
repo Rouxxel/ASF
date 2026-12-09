@@ -8,6 +8,7 @@ import '../../../core/router/app_router.dart';
 import '../../../core/services/app_paths.dart';
 import '../../../core/theme/tokens.dart';
 import '../../../core/theme/widgets/aero_background.dart';
+import '../../../core/theme/widgets/aero_button_grid.dart';
 import '../../../core/theme/widgets/aero_faceplate.dart';
 import '../../../core/theme/widgets/aero_hardware_key.dart';
 import '../../../core/theme/widgets/aero_lcd_display.dart';
@@ -25,8 +26,10 @@ import 'pin_controller.dart';
 /// optional photo.
 ///
 /// Obsidian Aero layout: hardware header, backdrop, LCD `NOW` and `LEQ` dB
-/// readouts (LEQ is the saved value), tag toggle pills with the custom tag
-/// and notes in recessed wells, and a chrome-framed photo thumbnail, each on
+/// readouts (LEQ is the saved value), tag toggle pills in a 2-column
+/// [AeroButtonGrid] with the custom tag and notes in recessed wells, and a
+/// chrome-framed photo thumbnail above a full-width capture button (sharing
+/// the row equally with a remove key once a photo is taken), each on
 /// a brushed gunmetal faceplate like the Walk deck, then a full-width
 /// `SAVE SPOT` hardware key on its own faceplate (like the deck `START` key).
 /// It stays inert until the first reading arrives and while saving. Wide
@@ -46,6 +49,19 @@ class QuickPinScreen extends ConsumerStatefulWidget {
 
   /// Key of the full-width `SAVE SPOT` hardware key.
   static const Key saveKey = ValueKey('quickPin.save');
+
+  /// Key of the 2-column grid of preset tag pills.
+  static const Key tagGridKey = ValueKey('quickPin.tagGrid');
+
+  /// Key of the grid with the photo capture button (and the remove key once
+  /// a photo is taken).
+  static const Key photoGridKey = ValueKey('quickPin.photoGrid');
+
+  /// Key of the `Add photo (optional)` / `Retake photo` button.
+  static const Key photoButtonKey = ValueKey('quickPin.photoButton');
+
+  /// Key of the `REMOVE` photo hardware key.
+  static const Key removePhotoKey = ValueKey('quickPin.removePhoto');
 
   @override
   ConsumerState<QuickPinScreen> createState() => _QuickPinScreenState();
@@ -314,7 +330,8 @@ class _SectionLabel extends StatelessWidget {
   }
 }
 
-/// Faceplate with the preset tag pills, the custom tag and the notes.
+/// Faceplate with the preset tag pills (2 equal columns, the odd last pill
+/// spanning the full width), the custom tag and the notes.
 class _TagPanel extends StatelessWidget {
   const _TagPanel({
     required this.state,
@@ -336,10 +353,9 @@ class _TagPanel extends StatelessWidget {
         children: [
           const _SectionLabel('TAG'),
           const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
+          AeroButtonGrid(
+            key: QuickPinScreen.tagGridKey,
+            rows: AeroButtonGrid.chunk([
               for (final tag in SpotTag.presets)
                 AeroToggle(
                   label: tag.label,
@@ -349,7 +365,7 @@ class _TagPanel extends StatelessWidget {
                     controller.selectTag(selected ? tag : null);
                   },
                 ),
-            ],
+            ]),
           ),
           const SizedBox(height: 12),
           _RecessedField(
@@ -373,7 +389,8 @@ class _TagPanel extends StatelessWidget {
 }
 
 /// Faceplate with the optional photo: a chrome-framed thumbnail once taken,
-/// a gel capture button and a remove key.
+/// then a grid row with the gel capture button across the full width, split
+/// into 2 equal cells with the remove key when a photo exists.
 class _PhotoPanel extends StatelessWidget {
   const _PhotoPanel({
     required this.state,
@@ -396,35 +413,37 @@ class _PhotoPanel extends StatelessWidget {
         children: [
           const _SectionLabel('PHOTO'),
           const SizedBox(height: 8),
-          Wrap(
-            spacing: 12,
-            runSpacing: 12,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              if (hasPhoto)
-                _ChromeThumbnail(
-                  file: paths == null
-                      ? null
-                      : File(paths!.toAbsolute(photoPath)),
-                ),
-              GelButton(
-                onPressed: busy ? null : controller.capturePhoto,
-                child: Text(
-                  hasPhoto ? 'Retake photo' : 'Add photo (optional)',
-                  maxLines: 1,
-                  softWrap: false,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              if (hasPhoto)
-                Tooltip(
-                  message: 'Remove photo',
-                  child: AeroHardwareKey(
-                    icon: Icons.close,
-                    label: 'REMOVE',
-                    onPressed: state.isSaving ? null : controller.removePhoto,
+          if (hasPhoto) ...[
+            _ChromeThumbnail(
+              file: paths == null ? null : File(paths!.toAbsolute(photoPath)),
+            ),
+            const SizedBox(height: 12),
+          ],
+          AeroButtonGrid(
+            key: QuickPinScreen.photoGridKey,
+            rows: [
+              [
+                GelButton(
+                  key: QuickPinScreen.photoButtonKey,
+                  onPressed: busy ? null : controller.capturePhoto,
+                  child: Text(
+                    hasPhoto ? 'Retake photo' : 'Add photo (optional)',
+                    maxLines: 1,
+                    softWrap: false,
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
+                if (hasPhoto)
+                  Tooltip(
+                    message: 'Remove photo',
+                    child: AeroHardwareKey(
+                      key: QuickPinScreen.removePhotoKey,
+                      icon: Icons.close,
+                      label: 'REMOVE',
+                      onPressed: state.isSaving ? null : controller.removePhoto,
+                    ),
+                  ),
+              ],
             ],
           ),
         ],
