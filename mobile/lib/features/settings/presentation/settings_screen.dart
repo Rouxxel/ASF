@@ -164,7 +164,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     _Section(
-                      title: 'Storage threshold',
+                      title: 'STORAGE THRESHOLD',
                       subtitle: 'Warn when 3D scans use more than this.',
                       child: Wrap(
                         spacing: 8,
@@ -184,7 +184,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     ),
                     const SizedBox(height: 16),
                     _Section(
-                      title: 'Microphone calibration',
+                      title: 'MICROPHONE CALIBRATION',
                       subtitle:
                           'Offset added to every measured level. Turn the '
                           'knob or drag it up and down; double-tap resets.',
@@ -225,7 +225,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     ),
                     const SizedBox(height: 16),
                     _Section(
-                      title: 'Visualizer mode',
+                      title: 'VISUALIZER MODE',
                       subtitle: 'How the Walk screen draws the live audio.',
                       child: Wrap(
                         spacing: 8,
@@ -328,7 +328,7 @@ class _MapColorsSection extends ConsumerWidget {
     }
 
     return _Section(
-      title: 'Map colors',
+      title: 'MAP COLORS',
       subtitle: 'Applies to the heatmap and dots on Map Radar.',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -769,7 +769,7 @@ class _AboutCard extends StatelessWidget {
                     Semantics(
                       header: true,
                       child: Text(
-                        'About',
+                        'ABOUR',
                         style: textTheme.titleMedium?.copyWith(
                           color: AsfColors.textPrimary,
                           shadows: AsfShadows.text,
