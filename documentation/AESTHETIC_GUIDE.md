@@ -1,6 +1,8 @@
-# OBSIDIAN_AERO_FLUTTER_UI.md — Flutter Implementation Guide for Claude (Kiro)
+# OBSIDIAN_AERO_FLUTTER_UI.md — Archived Flutter Implementation Guide
 
-## 1. Role & Objective for Claude
+> **ARCHIVED — NOT AUTHORITATIVE.** This was a temporary implementation brief for the Obsidian Aero overhaul. Its current visual content has been consolidated into [AESTHETIC.md](AESTHETIC.md), which is the single authoritative visual specification. Some paths and instructions below are historical (for example, shared components now live under `mobile/lib/core/theme/`, not `lib/ui/obsidian_aero/`). Keep this file only for provenance and implementation history; do not use it to override `AESTHETIC.md`.
+
+## 1. Historical Role & Objective
 You are implementing the **Flutter + Dart** UI for **Acoustic Spot Finder** in **Obsidian Aero** style: a nocturnal, tactile **Dark Frutiger Aero** aesthetic merging mid-2000s glossy hardware/glass depth with a high-contrast Obsidian Void, Blood Lacquer, Crimson Pulse, and Phosphor Emerald palette[cite: 11, 12, 13].
 
 Your primary goal is to **eliminate flat, generic dark-mode containers, plain black top app bars, and unstyled Material controls** by combining bundled visual assets with layered, procedural Flutter widgets (`CustomPainter`, `ShaderMask`, `BackdropFilter`, `LinearGradient`, `RadialGradient`, `BoxShadow`, and `AnimatedScale` / `AnimatedContainer`) so every screen feels like physical smoked glass, liquid chrome, and backlit automotive/studio audio hardware[cite: 11, 20].

@@ -1,6 +1,6 @@
 ﻿# Architecture – Acoustic Spot Finder (v1)
 
-Companion to [PRD.md](PRD.md), [TECH_STACK.md](TECH_STACK.md) and [AESTHETIC.md](AESTHETIC.md). This describes the **target** design. The code in `mobile/` currently contains only the default Flutter template.
+Companion to [PRD.md](PRD.md), [TECH_STACK.md](TECH_STACK.md) and [AESTHETIC.md](AESTHETIC.md). This describes the **current v1** design. The original Flutter template has been replaced, and the implementation in `mobile/` follows this document. ARCore capture is implemented but still requires validation on ARCore-capable hardware.
 
 ## 1. Architectural Style
 Feature-first modules with three layers inside each feature. UI never touches the database or a sensor directly.
@@ -44,7 +44,7 @@ flowchart TB
     App -->|"tile requests only"| OSM["OpenStreetMap tiles"]
 ```
 
-## 3. Directory & File Map (target)
+## 3. Directory & File Map (current v1)
 
 ```text
 mobile/
@@ -64,8 +64,7 @@ mobile/
                                  #   aero_hardware_key, aero_rotary_knob, aero_spectrum_visualizer
       router/                    # go_router configuration
       db/                        # drift database, tables, DAOs, migrations
-      services/                  # permissions, battery, clock, file paths
-      utils/                     # shared helpers
+      services/                  # permissions, battery, file paths
     features/
       sensing/                   # mic dB stream, rolling Leq, GPS stream, pairing,
         data/ domain/ presentation/  # calibration offset, PCM frames + FFT band levels
@@ -74,9 +73,9 @@ mobile/
       map/                       # flutter_map screen, heatmap layer, tile cache, filters UI
       spots/                     # quick pin, tags, photo, detail card, filtering logic
       scan3d/                    # scan screen, capability check, ARCore channel client
-      viewer/                    # .glb viewer + waypoint overlay
-      storage/                   # storage manager, usage, deletion
-      settings/                  # storage cap, mic calibration offset, visualizer mode, about
+      viewer/                    # embedded .glb viewer + waypoint overlay
+      storage/                   # storage manager, usage, deletion, export
+      settings/                  # storage cap, calibration, visualizer, map colors, licenses, permission onboarding
   android/app/src/main/kotlin/com/rouxxel/asf/
     MainActivity.kt
     ar/                          # ARCore session, point cloud accumulation, GLB writer, channels
@@ -99,15 +98,15 @@ documentation/
 | `core/db` | drift schema, DAOs, migrations, in-memory test DB | drift |
 | `core/router` | Route table and guards (permissions onboarding) | go_router |
 | `core/services` | Permission requests, battery level, file paths | plugins |
-| `sensing` | dB sampling with calibration offset, rolling-window Leq/min/max, PCM frames and FFT band levels, GPS stream, accuracy gating, reading pairing | core/services, settings data |
+| `sensing` | dB sampling with calibration offset, rolling-window Leq/min/max, PCM frames and FFT band levels, GPS stream, accuracy/speed gating, stationary anchoring, display smoothing, reading pairing | core/services, settings data |
 | `walk` | Session lifecycle (start, pause, resume, stop), periodic reading persistence, distance and avg dB, car-radio deck UI | sensing, core/db |
 | `splash` | In-app intro animation before the first route | core/theme |
-| `map` | Tiles, heatmap layer, filters (max dB, time window, tag), spot markers | core/db, spots |
+| `map` | Tiles, heatmap/dots/blob layers, filters (max dB, time window or custom clock range, date range, months, weekdays/weekends, tags), spot markers | core/db, spots |
 | `spots` | Create/edit/delete spots, tags, photos, detail card | core/db, sensing |
 | `scan3d` | Capability check, timed scan session, channel client, waypoint capture | sensing, core/db |
-| `viewer` | Load `.glb`, show waypoints | scan3d data, core/db |
-| `storage` | Disk usage (scans, photos, walk data, tile cache), delete, threshold warning | core/db, core/services |
-| `settings` | Storage threshold, mic calibration offset, visualizer mode, about | shared_preferences |
+| `viewer` | Load a local `.glb` in the embedded three.js/WebView viewer, show waypoint overlay | scan3d data, core/db |
+| `storage` | Disk usage (scans, photos, walk data, tile cache), delete, threshold warning, filtered/full CSV zip export | core/db, core/services |
+| `settings` | Storage threshold, mic calibration offset, visualizer mode, map color palettes, licenses/about | shared_preferences |
 
 Feature modules do not import each other's `presentation/`. Cross-feature use goes through repositories or domain models.
 
@@ -201,11 +200,11 @@ sequenceDiagram
     loop every few seconds
         S->>S: mic dB, rolling 3-5 s Leq/min/max
         S->>S: GPS fix
-        alt accuracy <= 25 m and battery >= 15%
+        alt accuracy <= 25 m, walking speed, battery >= 15%, not manually paused
             S->>W: paired reading
             W->>R: save reading
             R->>DB: insert
-        else rejected or low battery
+        else rejected, vehicle speed, low battery or paused
             S->>W: skip / pause
         end
     end
@@ -235,13 +234,15 @@ Channel contract (Dart to Kotlin), defined before implementation so both sides c
 - `EventChannel("asf/ar/events")`: stream of `{offsetMs, x, y, z, trackingState, pointCount}`.
 - Dart pairs each event with the current dB reading and stores waypoints. Kotlin owns only geometry and the `.glb` file.
 
+Implementation choice: the v1 viewer does not use `flutter_3d_controller` or a native Filament view. It embeds the self-contained three.js page `assets/viewer/viewer.html` with `webview_flutter`. "Android WebView" here means the embedded browser engine inside the app; the page and `.glb` are local, so viewing does not require a web service or upload. `flutter_3d_controller` was rejected because it broke Android builds. Rendering a real ARCore-produced scan still needs validation on ARCore-capable hardware.
+
 ### 7.3 Map filtering
 ```mermaid
 flowchart LR
-    F["Filter state: max dB, time window, tags"] --> Q["Repository query"]
+    F["Filter state: max dB, time windows or custom clock range, date range, months, weekdays/weekends, tags"] --> Q["Repository query"]
     DB[("SQLite")] --> Q
-    Q --> AGG["Aggregate to grid cells by zoom"]
-    AGG --> L["Heatmap layer (CustomPainter)"]
+    Q --> AGG["Aggregate to zoom-dependent grid cells"]
+    AGG --> L["Heatmap, dots or blob layer"]
     Q --> PINS["Spot markers"]
 ```
 
@@ -269,7 +270,7 @@ flowchart LR
 - **Orientation:** portrait and landscape are supported on every screen.
 - **Permissions:** requested just in time with a rationale screen. Denial degrades features and never crashes.
 - **Errors:** repositories return typed results. Sensor and channel failures surface as UI states.
-- **Battery / thermal:** sensing pauses below 15% battery. Scans auto-finalize at 60 s.
+- **Battery / motion / thermal:** sensing pauses below 15% battery. A running walk pauses when accepted fixes exceed vehicle speed (about 8 m/s) and resumes after sustained walking speed. Scans auto-finalize at 60 s.
 - **Privacy:** only numeric dB metrics persist. No audio buffer outlives the rolling window or the current FFT frame.
 - **Performance:** the heatmap is drawn with a single painter from aggregated cells, not one widget per reading.
 

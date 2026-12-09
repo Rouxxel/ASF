@@ -35,12 +35,13 @@ Unlike standard map apps that only show static venues, Acoustic Spot Finder comb
 * **FR-1.2 Sound Heatmap Layer:** Visualize logged ambient readings as a gradient heatmap or clustered intensity circles (e.g., Green $< 45\text{ dB}$, Yellow $45\text{–}65\text{ dB}$, Orange $65\text{–}80\text{ dB}$, Red $> 80\text{ dB}$).
 * **FR-1.3 Time & Tag Filtering:** Allow filtering map pins and heatmap layers by:
   * Maximum decibel threshold slider (e.g., "Show spots under $50\text{ dB}$").
-  * Time-of-day window (Morning, Afternoon, Evening, Night).
+  * Time-of-day window (Morning, Afternoon, Evening, Night) or a custom clock-time range.
+  * Inclusive date range, selected months, and weekdays/weekends.
   * Custom/preset tags (`Study`, `Outdoors`, `Cafe`, `Transit`, `Nature`).
 * **FR-1.4 Tile Caching:** Cache viewed map tiles locally so previously explored areas remain usable offline.
 
 ### 3.2. Ambient Sound & Location Engine
-* **FR-2.1 Decibel Sampling:** Capture live microphone amplitude via `noise_meter` or `record`, converting raw amplitude into calibrated approximate $\text{dBFS}$ / $\text{dB(A)}$ readings.
+* **FR-2.1 Decibel Sampling:** Capture live microphone PCM frames (currently through `audio_streamer`), converting raw amplitude into calibrated approximate $\text{dBFS}$ / $\text{dB(A)}$ readings. Raw frames remain in memory only.
 * **FR-2.2 Rolling Window Smoothing:** Compute $L_{\text{eq}}$ (equivalent continuous sound level), min, and peak $\text{dB}$ over a 3–5 second rolling window to prevent transient spikes (e.g., a cough or dropped keys) from skewing a spot's rating.
 * **FR-2.3 GPS Synchronization:** Pair each acoustic window with latitude, longitude, horizontal accuracy radius (meters), and ISO-8601 timestamp using `geolocator`. Discard or flag readings where GPS accuracy $> 25\text{ m}$.
 
@@ -53,26 +54,26 @@ Unlike standard map apps that only show static venues, Acoustic Spot Finder comb
 * **FR-3.4 On-Device Mesh/Point Cloud Export:** Export the captured geometry as a compressed `.glb` (binary glTF) file targeting **$< 30\text{ MB}$ per scan**, discarding raw intermediate RGB/depth frames immediately after generation.
 
 ### 3.4. Interactive 3D Spot Viewer
-* **FR-4.1 3D Inspection:** Render saved `.glb` spot scans inside Flutter (`flutter_3d_controller` or native Filament/SceneView widget) with touch orbit, pinch-to-zoom, and pan controls.
+* **FR-4.1 3D Inspection:** Render saved `.glb` spot scans inside Flutter with touch orbit, pinch-to-zoom, and pan controls. The v1 implementation embeds a bundled three.js page through `webview_flutter`; Android WebView is an in-app browser engine and does not imply network upload.
 * **FR-4.2 Spatial Sound Waypoints:** Render floating color-coded spheres/pins along the recorded walk path inside the 3D scene showing the exact $\text{dB}$ reading at each point in the room or courtyard.
 
 ---
 
 ## 4. Technical Architecture & Stack (Flutter + Android Studio)
 
-### 4.1. Recommended Packages & Native Bridges
+### 4.1. Packages & Native Bridges
 | Layer | Technology / Package | Responsibility |
 | :--- | :--- | :--- |
-| **UI & State** | Flutter (Dart), `flutter_riverpod` (or `provider`), `go_router` | Reactive UI, screen navigation, scan state machines |
-| **2D Mapping** | `flutter_map`, `latlong2`, `flutter_map_heatmap` / custom canvas layer | OpenStreetMap rendering and sound density visualization |
-| **Sensors** | `geolocator`, `noise_meter` (or `record`), `sensors_plus` | GPS coordinates, ambient $\text{dB}$ stream, compass heading |
-| **3D Capture** | Native Kotlin (`ARCore` + Sceneform/Filament) via `MethodChannel` / `EventChannel` | Camera pose tracking, depth/point cloud capture, `.glb` export |
-| **3D Viewer** | `flutter_3d_controller` or custom `AndroidView` (Google Filament) | Rendering `.glb` models + 3D acoustic markers |
+| **UI & State** | Flutter (Dart), `material_ui` with a custom theme, `flutter_riverpod`, `go_router` | Reactive UI, screen navigation, scan state machines |
+| **2D Mapping** | `flutter_map`, `latlong2`, tile-cache packages, custom heatmap painters / `CircleLayer` | OpenStreetMap rendering and sound density visualization |
+| **Sensors** | `geolocator`, `audio_streamer`, `sensors_plus`, `battery_plus` | GPS coordinates, ambient $\text{dB}$ stream, compass/motion, battery state |
+| **3D Capture** | Native Kotlin + ARCore SDK via `MethodChannel` / `EventChannel` | Camera pose tracking, depth/point cloud capture, `.glb` export |
+| **3D Viewer** | `webview_flutter` + bundled three.js viewer page | Rendering `.glb` models + 3D acoustic markers fully offline |
 | **Local Storage** | `drift` (SQLite) + `path_provider` | Structured queryable sound logs + local filesystem `.glb`/photo storage |
 
 ### 4.2. Local Database Schema (SQLite / Drift)
 * **`walk_sessions`**: `id`, `started_at`, `ended_at`, `distance_meters`, `avg_db`
-* **`sound_readings`**: `id`, `session_id` (nullable), `latitude`, `longitude`, `accuracy_m`, `db_avg`, `db_min`, `db_max`, `recorded_at`
+* **`sound_readings`**: `id`, `session_id` (nullable), `latitude`, `longitude`, `accuracy_m`, `db_avg`, `db_min`, `db_max`, `recorded_at`, `now_db` (nullable since schema v2)
 * **`spots`**: `id`, `title`, `tag`, `notes`, `latitude`, `longitude`, `heading_deg`, `db_avg`, `photo_path`, `glb_path`, `glb_size_bytes`, `created_at`
 * **`spot_3d_waypoints`**: `id`, `spot_id`, `pos_x`, `pos_y`, `pos_z`, `db_value`, `offset_ms`
 

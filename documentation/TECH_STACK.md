@@ -4,7 +4,7 @@ Companion to [PRD.md](PRD.md), [ARCHITECTURE.md](ARCHITECTURE.md) and [AESTHETIC
 
 ## 1. Principles
 - **Offline-first, zero backend.** Everything runs on the device. The only network traffic is OpenStreetMap tile fetching, which is cached.
-- **Android first.** v1 is built and verified on Android only. iOS code stays buildable but is untested.
+- **Android first.** v1 is built for Android, and the non-ARCore feature set has been manually verified on Android. iOS code stays buildable but is untested. ARCore capture still requires validation on ARCore-capable hardware.
 - **Open and permissive.** Every dependency and asset must be free to redistribute under Apache-2.0. No accounts or paid services.
 - **Packages are libraries, not services.** "Third party" below means open-source packages from pub.dev that are compiled into the app. They need no sign-up or server.
 
@@ -18,8 +18,8 @@ flowchart TB
         NAV["Navigation: go_router"]
         DATA["Persistence: drift (SQLite) + path_provider"]
         MAP["Map: flutter_map + latlong2 + tile cache"]
-        SENS["Sensors: noise_meter, geolocator, sensors_plus, battery_plus"]
-        VIEW["3D viewer: chosen in milestone 4"]
+        SENS["Sensors: audio_streamer PCM, geolocator, sensors_plus, battery_plus"]
+        VIEW["3D viewer: webview_flutter + bundled three.js"]
         CAM["Photos: image_picker"]
     end
     subgraph Native["Android native (Kotlin)"]
@@ -54,8 +54,7 @@ Exact versions are pinned by `mobile/pubspec.lock`. Use the latest versions comp
 | Map | `flutter_map`, `latlong2` | OpenStreetMap rendering without an API key |
 | Tile caching | `flutter_map_cache` + `dio_cache_interceptor_file_store` (or equivalent) | FR-1.4 offline reuse of viewed tiles |
 | Heatmap | Custom `CustomPainter` layer / `CircleLayer` | Avoids an unmaintained heatmap package, keeps 60 FPS via aggregation |
-| Microphone dB | `noise_meter` | Stream of dB values from the mic. `record` is the fallback if it proves unreliable |
-| Microphone PCM | `audio_streamer` (MIT, already used by `noise_meter`) as a direct dependency | Raw sample frames for the spectrum visualizer; frames stay in memory only |
+| Microphone dB / PCM | `audio_streamer` | Raw PCM frames. Each frame is converted in Dart to a noise-meter-compatible dB value, and frames also feed the spectrum FFT; frames stay in memory only |
 | FFT | Small radix-2 FFT written in Dart in `sensing/domain` | No extra dependency; 1024-point frames reduced to 24 log-spaced bands |
 | Location | `geolocator` | Position, accuracy, foreground service for walk logging |
 | Heading / motion | `sensors_plus` | Compass heading for spot anchoring, motion for adaptive sampling |
@@ -63,7 +62,7 @@ Exact versions are pinned by `mobile/pubspec.lock`. Use the latest versions comp
 | Permissions | `permission_handler` | Mic, location, camera, notifications |
 | Photos | `image_picker` | Reference photo capture (compressed) |
 | Data export | `archive` (MIT), `share_plus` (BSD-3-Clause) | Storage screen "Export data": CSV files (plus optional photos and scans) zipped in an isolate, then handed to the Android share sheet |
-| 3D viewer | Chosen in milestone 4 (candidates: `flutter_3d_controller`, a native Filament/SceneView view, `flutter_scene`) | Must render a local `.glb` offline with orbit/zoom and build on Android. Waypoints are injected as nodes |
+| 3D viewer | `webview_flutter` plus the bundled three.js page in `mobile/assets/viewer/viewer.html` | Renders a local `.glb` offline with orbit/zoom. Android WebView is the embedded browser engine inside the app, not a remote web service. `flutter_3d_controller` was rejected because it broke Android builds |
 | 3D capture | Kotlin + ARCore SDK (`com.google.ar:core`) via `MethodChannel` / `EventChannel` | No Flutter package does what the PRD needs |
 | Fonts | Inter and JetBrains Mono (SIL OFL) bundled as assets | Offline, no runtime font download |
 | Splash and launcher icon | dev: `flutter_native_splash`, `flutter_launcher_icons` (both MIT) | Generate the Android splash (12+ and legacy) and launcher icons from the brand mark at build time |
@@ -81,7 +80,7 @@ A scan runs entirely on the phone. ARCore provides camera pose, tracked feature 
 
 ## 5. Platform Configuration
 - **Android package id:** `com.rouxxel.asf` (renamed from the template's `com.example.mobile`).
-- **Android permissions:** `RECORD_AUDIO`, `ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION`, `CAMERA`, `INTERNET`, foreground-service location type for walk logging.
+- **Android permissions:** `RECORD_AUDIO`, `ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION`, `CAMERA`, `INTERNET`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_LOCATION`, `FOREGROUND_SERVICE_MICROPHONE`, `POST_NOTIFICATIONS`, and `WAKE_LOCK`.
 - **Manifest feature flags:** `com.google.ar.core` set to `optional` so the app installs on non-ARCore phones.
 - **OSM tile policy:** set a descriptive `userAgentPackageName`, cache tiles, and do not bulk-prefetch. The default OSM tile server is for light use only.
 
@@ -103,7 +102,7 @@ All commands run from `mobile/`.
 | Debug APK | `flutter build apk --debug` |
 
 ## 7. Quality Gates
-A change is mergeable only when `flutter analyze` reports no issues and `flutter test` passes. There is no hosted CI yet; adding a GitHub Actions workflow for these two commands is a possible follow-up.
+A change is mergeable only when `flutter analyze` reports no issues and `flutter test` passes. Hosted CI exists in `.github/workflows/ci.yml` and runs both commands on pushes to `main` and on pull requests. `flutter build apk --debug` is the local Android build check.
 
 ## 8. Licensing and Privacy Constraints
 - Repository is intended to be public under Apache-2.0. Every icon, font, texture and image must be original or licensed MIT / Apache-2.0 / OFL / CC0.
