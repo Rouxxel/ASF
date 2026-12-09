@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/asf_theme.dart';
 import '../../../core/theme/tokens.dart';
+import '../../../core/theme/widgets/aero_button_grid.dart';
 import '../../../core/theme/widgets/aero_hardware_key.dart';
 import '../../../core/theme/widgets/aero_lcd_display.dart';
 import '../../../core/theme/widgets/aero_segmented_switch.dart';
@@ -262,7 +263,7 @@ String formatFilterDayShort(DateTime? day) => day == null
 /// (part-of-day pills, a Custom range toggle and FROM/TO keys with a range
 /// LCD that stay visible but inert until Custom range is on), DATE (presets,
 /// with the date range LCD in the title row), MONTHS and DAYS; SPOT TAGS
-/// pills. Every group of pills is a [FilterButtonGrid]. A full-width RESET
+/// pills. Every group of pills is a [AeroButtonGrid]. A full-width RESET
 /// hardware key closes the sheet.
 class FilterSheet extends ConsumerStatefulWidget {
   const FilterSheet({super.key});
@@ -592,10 +593,10 @@ class _FilterSheetState extends ConsumerState<FilterSheet> {
                             sectionDivider(FilterSheet.loudnessDividerKey),
                             sectionLabel('TIME OF DAY'),
                             const SizedBox(height: 8),
-                            FilterButtonGrid(
+                            AeroButtonGrid(
                               key: FilterSheet.timeGridKey,
                               rows: [
-                                ...FilterButtonGrid.chunk([
+                                ...AeroButtonGrid.chunk([
                                   for (final window in TimeWindow.values)
                                     AeroToggle(
                                       key: Key('filter-window-${window.name}'),
@@ -635,7 +636,7 @@ class _FilterSheetState extends ConsumerState<FilterSheet> {
                                 ],
                               ],
                             ),
-                            const SizedBox(height: FilterButtonGrid.gap),
+                            const SizedBox(height: AeroButtonGrid.gap),
                             Opacity(
                               key: FilterSheet.timeLcdDimKey,
                               opacity: customOn ? 1 : FilterSheet.inertOpacity,
@@ -668,9 +669,9 @@ class _FilterSheetState extends ConsumerState<FilterSheet> {
                               ],
                             ),
                             const SizedBox(height: 8),
-                            FilterButtonGrid(
+                            AeroButtonGrid(
                               key: FilterSheet.dateGridKey,
-                              rows: FilterButtonGrid.chunk([
+                              rows: AeroButtonGrid.chunk([
                                 for (final p in FilterDatePreset.values)
                                   AeroToggle(
                                     key: FilterSheet.datePresetKey(p),
@@ -686,9 +687,9 @@ class _FilterSheetState extends ConsumerState<FilterSheet> {
                             const SizedBox(height: 12),
                             sectionLabel('MONTHS'),
                             const SizedBox(height: 8),
-                            FilterButtonGrid(
+                            AeroButtonGrid(
                               key: FilterSheet.monthGridKey,
-                              rows: FilterButtonGrid.chunk([
+                              rows: AeroButtonGrid.chunk([
                                 for (var month = 1; month <= 12; month++)
                                   AeroToggle(
                                     key: FilterSheet.monthKey(month),
@@ -712,9 +713,9 @@ class _FilterSheetState extends ConsumerState<FilterSheet> {
                             sectionDivider(FilterSheet.dateDividerKey),
                             sectionLabel('SPOT TAGS'),
                             const SizedBox(height: 8),
-                            FilterButtonGrid(
+                            AeroButtonGrid(
                               key: FilterSheet.tagGridKey,
-                              rows: FilterButtonGrid.chunk([
+                              rows: AeroButtonGrid.chunk([
                                 for (final tag in SpotTag.presets)
                                   AeroToggle(
                                     key: Key('filter-tag-${tag.label}'),
@@ -742,70 +743,6 @@ class _FilterSheetState extends ConsumerState<FilterSheet> {
                   ],
                 ),
               ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Grid of pressable buttons in equal-width cells that fill the available
-/// width, with [gap] between cells and rows.
-///
-/// Every row stretches its cells to equal widths and to the height of its
-/// tallest cell; a row with fewer cells than the others (such as an odd last
-/// item) spans the full width. When a label needs more room than its cell
-/// offers, the whole grid scales down uniformly so labels never ellipsize or
-/// wrap and all cells keep the same size.
-class FilterButtonGrid extends StatelessWidget {
-  const FilterButtonGrid({super.key, required this.rows});
-
-  /// Rows of cells, top to bottom.
-  final List<List<Widget>> rows;
-
-  /// Space between cells and between rows.
-  static const double gap = 8;
-
-  /// Splits [children] into rows of [columns] cells; the last row keeps the
-  /// remainder and therefore spans the full width.
-  static List<List<Widget>> chunk(List<Widget> children, {int columns = 2}) => [
-    for (var i = 0; i < children.length; i += columns)
-      children.sublist(
-        i,
-        i + columns > children.length ? children.length : i + columns,
-      ),
-  ];
-
-  @override
-  Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) => FittedBox(
-        fit: BoxFit.scaleDown,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(minWidth: constraints.maxWidth),
-          // At least as wide as the widest row needs at natural size: a row
-          // of n equal cells needs n times its widest cell.
-          child: IntrinsicWidth(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (var r = 0; r < rows.length; r++) ...[
-                  if (r > 0) const SizedBox(height: gap),
-                  IntrinsicHeight(
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        for (var c = 0; c < rows[r].length; c++) ...[
-                          if (c > 0) const SizedBox(width: gap),
-                          Expanded(child: rows[r][c]),
-                        ],
-                      ],
-                    ),
-                  ),
-                ],
-              ],
             ),
           ),
         ),
