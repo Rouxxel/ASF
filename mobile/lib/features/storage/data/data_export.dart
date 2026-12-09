@@ -12,6 +12,8 @@ import 'package:share_plus/share_plus.dart';
 import '../../../core/db/app_database.dart' show AppDatabase;
 import '../../../core/db/database_provider.dart';
 import '../../../core/services/app_paths.dart';
+import '../../map/domain/map_filter.dart';
+import '../../spots/domain/spot_tag.dart';
 
 /// App version written into the export README. Keep in sync with `version`
 /// in `pubspec.yaml` (a test checks this).
@@ -75,12 +77,90 @@ String encodeCsv(List<String> header, List<List<Object?>> rows) {
 const Duration exportTimeout = Duration(seconds: 60);
 
 /// Thrown by [DataExporter.export] when every table is empty, so there is
-/// nothing to put in the zip.
+/// nothing to put in the zip. [filtered] is true when the tables are empty
+/// because no row matched the map filter.
 class NothingToExportException implements Exception {
-  const NothingToExportException();
+  const NothingToExportException({this.filtered = false});
+
+  final bool filtered;
 
   @override
-  String toString() => 'Nothing to export';
+  String toString() =>
+      filtered ? 'No data matches the map filters' : 'Nothing to export';
+}
+
+/// Describes [filter] in plain words, one restriction per line, for the
+/// export README. Returns an empty list for an empty filter.
+List<String> describeMapFilter(MapFilter filter) {
+  String two(int v) => v.toString().padLeft(2, '0');
+  String clock(int minutes) => '${two(minutes ~/ 60)}:${two(minutes % 60)}';
+  String day(DateTime d) =>
+      '${d.year.toString().padLeft(4, '0')}-'
+      '${two(d.month)}-${two(d.day)}';
+  String number(double v) =>
+      v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toStringAsFixed(1);
+  const windowText = {
+    TimeWindow.morning: 'morning (05:00 to 11:59)',
+    TimeWindow.afternoon: 'afternoon (12:00 to 16:59)',
+    TimeWindow.evening: 'evening (17:00 to 20:59)',
+    TimeWindow.night: 'night (21:00 to 04:59)',
+  };
+  const monthNames = [
+    'January',
+    'February',
+    'March',
+    'April',
+    'May',
+    'June',
+    'July',
+    'August',
+    'September',
+    'October',
+    'November',
+    'December',
+  ];
+
+  final lines = <String>[];
+  if (filter.maxDb case final maxDb?) {
+    lines.add('Level at most ${number(maxDb)} dB');
+  }
+  if (filter.windows.isNotEmpty) {
+    final windows = TimeWindow.values.where(filter.windows.contains);
+    lines.add('Time of day: ${windows.map((w) => windowText[w]).join(', ')}');
+  }
+  if (filter.timeRange case final range?) {
+    lines.add(
+      range.isAllDay
+          ? 'Time of day: all day'
+          : 'Time of day: from ${clock(range.startMinutes)} up to '
+                '${clock(range.endMinutes)}',
+    );
+  }
+  final from = filter.fromDate;
+  final to = filter.toDate;
+  if (from != null && to != null) {
+    lines.add('Dates: ${day(from)} to ${day(to)}, both days included');
+  } else if (from != null) {
+    lines.add('Dates: from ${day(from)}');
+  } else if (to != null) {
+    lines.add('Dates: up to and including ${day(to)}');
+  }
+  if (filter.months.isNotEmpty) {
+    final months = filter.months.toList()..sort();
+    lines.add('Months: ${months.map((m) => monthNames[m - 1]).join(', ')}');
+  }
+  switch (filter.dayKind) {
+    case DayKind.weekdays:
+      lines.add('Days: weekdays (Monday to Friday)');
+    case DayKind.weekends:
+      lines.add('Days: weekends (Saturday and Sunday)');
+    case null:
+  }
+  if (filter.tags.isNotEmpty) {
+    final tags = filter.tags.toList()..sort();
+    lines.add('Spot tags: ${tags.join(', ')}');
+  }
+  return lines;
 }
 
 /// Steps of an export, in order.
@@ -143,11 +223,20 @@ class DataExporter {
   /// referenced by `spots` are added under `photos/` and `scans/`; missing
   /// files are skipped and listed in `README.txt`.
   ///
+  /// With an active [filter] (the map filter), `sound_readings.csv` holds
+  /// only matching readings, `walk_sessions.csv` only walks with at least
+  /// one matching reading, `spots.csv` only matching spots and
+  /// `spot_3d_waypoints.csv` only their waypoints; media follow the spots
+  /// and `README.txt` describes the filter. Spots match like on the map: a
+  /// spot without a level counts as 0 dB. A null or empty filter exports
+  /// everything.
+  ///
   /// Throws [NothingToExportException] (and writes no zip) when every table
-  /// is empty. Photos and scans are only referenced by spots, so an empty
-  /// database also means no media.
+  /// is empty after filtering. Photos and scans are only referenced by
+  /// spots, so no rows also means no media.
   Future<DataExportResult> export({
     bool includeMedia = false,
+    MapFilter? filter,
     void Function(ExportProgress progress)? onProgress,
   }) async {
     final now = _clock();
@@ -156,18 +245,24 @@ class DataExporter {
     await _deleteStaleExports(dir);
 
     onProgress?.call(const ExportProgress(ExportStage.reading, 0));
+    final active = filter != null && filter.isActive ? filter : null;
+    final selection = active == null ? null : await _selectMatching(active);
     final tables = _db.allTables.toList();
     final dumps = <_TableDump>[];
     for (final (index, table) in tables.indexed) {
-      dumps.add(await _dumpTable(table));
+      dumps.add(
+        await _dumpTable(table, selection?.keepFor(table.actualTableName)),
+      );
       onProgress?.call(
         ExportProgress(ExportStage.reading, (index + 1) / tables.length),
       );
     }
     if (dumps.every((t) => t.rows.isEmpty)) {
-      throw const NothingToExportException();
+      throw NothingToExportException(filtered: active != null);
     }
-    final media = includeMedia ? await _mediaRefs() : const <_MediaRef>[];
+    final media = includeMedia
+        ? await _mediaRefs(selection?.spotIds)
+        : const <_MediaRef>[];
 
     onProgress?.call(const ExportProgress(ExportStage.compressing));
     final zipPath = p.join(exportDir, exportFileName(now));
@@ -176,6 +271,7 @@ class DataExporter {
       tables: dumps,
       media: media,
       includeMedia: includeMedia,
+      filterLines: active == null ? null : describeMapFilter(active),
       exportedAtUtc: now.toUtc().toIso8601String(),
       appVersion: exportAppVersion,
       schemaVersion: _db.schemaVersion,
@@ -206,7 +302,67 @@ class DataExporter {
     }
   }
 
-  Future<_TableDump> _dumpTable(TableInfo<Table, dynamic> table) async {
+  /// Finds the rows matching [filter], using the same rules as the map.
+  Future<_FilterSelection> _selectMatching(MapFilter filter) async {
+    final readings = _db.soundReadings;
+    final readingRows =
+        await (_db.selectOnly(readings)..addColumns([
+              readings.id,
+              readings.sessionId,
+              readings.dbAvg,
+              readings.recordedAt,
+            ]))
+            .get();
+    final readingIds = <int>{};
+    final sessionIds = <int>{};
+    for (final row in readingRows) {
+      if (!filter.matchesReading(
+        row.read(readings.dbAvg)!,
+        row.read(readings.recordedAt)!,
+      )) {
+        continue;
+      }
+      readingIds.add(row.read(readings.id)!);
+      if (row.read(readings.sessionId) case final session?) {
+        sessionIds.add(session);
+      }
+    }
+
+    final spots = _db.spots;
+    final spotRows = await (_db.selectOnly(
+      spots,
+    )..addColumns([spots.id, spots.dbAvg, spots.createdAt, spots.tag])).get();
+    final spotIds = <int>{
+      for (final row in spotRows)
+        // Same rule as the map markers: a spot without a level counts as
+        // 0 dB, and the tag is compared as the spot repository reads it.
+        if (filter.matches(
+          row.read(spots.dbAvg) ?? 0,
+          row.read(spots.createdAt)!,
+          SpotTag.parse(row.read(spots.tag))?.label,
+        ))
+          row.read(spots.id)!,
+    };
+    return _FilterSelection(
+      keep: {
+        readings.actualTableName: (column: 'id', ids: readingIds),
+        _db.walkSessions.actualTableName: (column: 'id', ids: sessionIds),
+        spots.actualTableName: (column: 'id', ids: spotIds),
+        _db.spot3dWaypoints.actualTableName: (
+          column: _db.spot3dWaypoints.spotId.name,
+          ids: spotIds,
+        ),
+      },
+      spotIds: spotIds,
+    );
+  }
+
+  /// Dumps [table]. With [keep], only rows whose `keep.column` value is in
+  /// `keep.ids` are included.
+  Future<_TableDump> _dumpTable(
+    TableInfo<Table, dynamic> table,
+    _RowKeep? keep,
+  ) async {
     final columns = table.$columns;
     String quote(String name) => '"${name.replaceAll('"', '""')}"';
     final order = table.$primaryKey.isEmpty
@@ -224,7 +380,8 @@ class DataExporter {
       columns: [for (final c in columns) c.name],
       rows: [
         for (final row in rows)
-          [for (final c in columns) _exportValue(c, row.data[c.name])],
+          if (keep == null || keep.ids.contains(row.data[keep.column]))
+            [for (final c in columns) _exportValue(c, row.data[c.name])],
       ],
     );
   }
@@ -236,7 +393,9 @@ class DataExporter {
     return time?.toUtc().toIso8601String();
   }
 
-  Future<List<_MediaRef>> _mediaRefs() async {
+  /// Photos and scans referenced by spots; with [spotIds], only by those
+  /// spots.
+  Future<List<_MediaRef>> _mediaRefs(Set<int>? spotIds) async {
     final spots = await (_db.select(
       _db.spots,
     )..orderBy([(s) => OrderingTerm.asc(s.id)])).get();
@@ -263,11 +422,28 @@ class DataExporter {
     }
 
     for (final spot in spots) {
+      if (spotIds != null && !spotIds.contains(spot.id)) continue;
       add(spot.id, exportPhotosFolder, spot.photoPath);
       add(spot.id, exportScansFolder, spot.glbPath);
     }
     return refs;
   }
+}
+
+/// Rows of one table to keep: those whose [column] value is in `ids`.
+typedef _RowKeep = ({String column, Set<int> ids});
+
+/// Rows matching the map filter, by SQL table name. Tables without an entry
+/// are exported in full.
+class _FilterSelection {
+  const _FilterSelection({required this.keep, required this.spotIds});
+
+  final Map<String, _RowKeep> keep;
+
+  /// Ids of the matching spots (their media are exported).
+  final Set<int> spotIds;
+
+  _RowKeep? keepFor(String tableName) => keep[tableName];
 }
 
 /// All rows of one table, ready to send to the zip isolate.
@@ -303,6 +479,7 @@ class _ZipJob {
     required this.tables,
     required this.media,
     required this.includeMedia,
+    required this.filterLines,
     required this.exportedAtUtc,
     required this.appVersion,
     required this.schemaVersion,
@@ -312,6 +489,9 @@ class _ZipJob {
   final List<_TableDump> tables;
   final List<_MediaRef> media;
   final bool includeMedia;
+
+  /// Plain-words description of the map filter, or null when not filtered.
+  final List<String>? filterLines;
   final String exportedAtUtc;
   final String appVersion;
   final int schemaVersion;
@@ -384,7 +564,27 @@ String _readme(_ZipJob job, List<String> missing) {
     ..writeln('App version: ${job.appVersion}')
     ..writeln('Database schema version: ${job.schemaVersion}')
     ..writeln('Exported at: ${job.exportedAtUtc}')
-    ..writeln()
+    ..writeln();
+  if (job.filterLines case final lines?) {
+    out
+      ..writeln('Filter')
+      ..writeln()
+      ..writeln('Only data matching the map filters was exported:');
+    for (final line in lines) {
+      out.writeln('  - $line');
+    }
+    out
+      ..writeln(
+        'Times and dates are compared in the local time of the phone. '
+        'sound_readings.csv holds the matching readings, walk_sessions.csv '
+        'the walks with at least one matching reading, spots.csv the '
+        'matching spots (a spot without a level counts as 0 dB) and '
+        'spot_3d_waypoints.csv the waypoints of those spots. Spot tags '
+        'only apply to spots.',
+      )
+      ..writeln();
+  }
+  out
     ..writeln('Files')
     ..writeln();
   for (final table in job.tables) {
