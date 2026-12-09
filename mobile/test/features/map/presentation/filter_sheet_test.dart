@@ -178,22 +178,102 @@ void _timeDateTests() {
     await _pump(tester);
     final labels = [
       'MAP LAYERS',
-      'Max loudness',
+      'MAX LOUDNESS',
       'TIME OF DAY',
       'DATE',
       'MONTHS',
       'DAYS',
-      'Spot tags',
+      'SPOT TAGS',
     ];
     final tops = [for (final l in labels) tester.getRect(find.text(l)).top];
     for (var i = 1; i < tops.length; i++) {
       expect(tops[i], greaterThan(tops[i - 1]), reason: labels[i]);
     }
     expect(
-      tester.getRect(find.byKey(const Key('filter-reset'))).top,
+      tester.getRect(find.byKey(FilterSheet.resetKey)).top,
       greaterThan(tops.last),
     );
   });
+
+  testWidgets('section titles are uppercase', (tester) async {
+    await _pump(tester);
+    for (final old in ['Max loudness', 'Spot tags', 'Reset']) {
+      expect(find.text(old), findsNothing, reason: old);
+    }
+    for (final title in [
+      'MAP LAYERS',
+      'MAX LOUDNESS',
+      'TIME OF DAY',
+      'DATE',
+      'MONTHS',
+      'DAYS',
+      'SPOT TAGS',
+    ]) {
+      expect(find.text(title), findsOneWidget, reason: title);
+    }
+  });
+
+  testWidgets('dividers split loudness, time and date, and tags', (
+    tester,
+  ) async {
+    await _pump(tester);
+    Rect rect(Finder finder) => tester.getRect(finder);
+    final loudnessDivider = rect(find.byKey(FilterSheet.loudnessDividerKey));
+    final dateDivider = rect(find.byKey(FilterSheet.dateDividerKey));
+    final layerDivider = rect(find.byKey(FilterSheet.layerDividerKey));
+
+    expect(
+      layerDivider.bottom,
+      lessThanOrEqualTo(rect(find.text('MAX LOUDNESS')).top),
+    );
+    expect(
+      rect(find.byKey(const Key('filter-max-db'))).bottom,
+      lessThanOrEqualTo(loudnessDivider.top),
+    );
+    expect(
+      loudnessDivider.bottom,
+      lessThanOrEqualTo(rect(find.text('TIME OF DAY')).top),
+    );
+    expect(
+      rect(find.byKey(FilterSheet.dayKindSwitchKey)).bottom,
+      lessThanOrEqualTo(dateDivider.top),
+    );
+    expect(
+      dateDivider.bottom,
+      lessThanOrEqualTo(rect(find.text('SPOT TAGS')).top),
+    );
+
+    // Same hairline style as the MAP LAYERS divider.
+    final layer = tester.widget<Divider>(
+      find.byKey(FilterSheet.layerDividerKey),
+    );
+    for (final key in [
+      FilterSheet.loudnessDividerKey,
+      FilterSheet.dateDividerKey,
+    ]) {
+      final divider = tester.widget<Divider>(find.byKey(key));
+      expect(divider.color, layer.color);
+      expect(divider.color, AsfColors.crimsonHairline);
+      expect(divider.thickness, layer.thickness);
+      expect(divider.height, layer.height);
+    }
+  });
+
+  for (final size in const [Size(800, 1600), Size(320, 640), Size(640, 320)]) {
+    testWidgets('RESET is a hardware key spanning the full width at '
+        '${size.width.toInt()}x${size.height.toInt()}', (tester) async {
+      await _pump(tester, size: size);
+      final reset = find.byKey(FilterSheet.resetKey);
+      expect(tester.widget(reset), isA<AeroHardwareKey>());
+      expect(tester.widget<AeroHardwareKey>(reset).label, 'RESET');
+      // Same width as the full-width layer switch above it.
+      final resetRect = tester.getRect(reset);
+      final row = tester.getRect(find.byKey(FilterSheet.layerSwitchKey));
+      expect(resetRect.left, closeTo(row.left, 0.01));
+      expect(resetRect.right, closeTo(row.right, 0.01));
+      expect(resetRect.width, closeTo(row.width, 0.01));
+    });
+  }
 
   group('time of day', () {
     testWidgets('custom FROM and TO set the range and clear the chips', (
@@ -580,7 +660,7 @@ void main() {
       expect(switchRect.bottom, lessThanOrEqualTo(divider.top));
       expect(
         divider.bottom,
-        lessThanOrEqualTo(tester.getRect(find.text('Max loudness')).top),
+        lessThanOrEqualTo(tester.getRect(find.text('MAX LOUDNESS')).top),
       );
     });
 
@@ -832,6 +912,13 @@ void main() {
       final reset = find.byKey(const Key('filter-reset'));
       await tester.ensureVisible(reset);
       await tester.pump();
+      expect(
+        tester.getRect(reset).width,
+        closeTo(
+          tester.getRect(find.byKey(FilterSheet.layerSwitchKey)).width,
+          0.01,
+        ),
+      );
       await tester.tap(reset);
       await tester.pump();
       expect(container.read(mapFilterProvider), MapFilter());
