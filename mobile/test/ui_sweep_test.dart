@@ -293,7 +293,7 @@ const List<_Route> _routes = [
   (
     path: AppRoutes.settings,
     screen: SettingsScreen,
-    marker: 'Microphone calibration',
+    marker: 'MICROPHONE CALIBRATION',
     granted: true,
   ),
   (

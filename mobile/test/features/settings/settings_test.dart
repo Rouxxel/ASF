@@ -262,7 +262,7 @@ void main() {
 
     testWidgets('shows the presets, the preview and the note', (tester) async {
       await pumpSettings(tester);
-      expect(find.text('Map colors'), findsOneWidget);
+      expect(find.text('MAP COLORS'), findsOneWidget);
       expect(
         find.text('Applies to the heatmap and dots on Map Radar.'),
         findsOneWidget,
