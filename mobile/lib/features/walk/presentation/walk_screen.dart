@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/theme/tokens.dart';
 import '../../../core/theme/widgets/aero_background.dart';
+import '../../../core/theme/widgets/aero_button_grid.dart';
 import '../../../core/theme/widgets/aero_faceplate.dart';
 import '../../../core/theme/widgets/aero_lcd_display.dart';
 import '../../../core/theme/widgets/aero_spectrum_visualizer.dart';
@@ -19,9 +20,10 @@ import 'status_banner.dart';
 import 'walk_controller.dart';
 
 /// Records a walk on a car-radio deck (AESTHETIC.md 7.D): calibration knob,
-/// VFD readout with the session timer, latching START / PAUSE / STOP keys, the
-/// LED visualizer with its SPECTRUM / HISTORY toggle, and SAVED / REJECTED
-/// counters. In landscape the deck is on the left and the visualizer on the
+/// VFD readout with the session timer, latching START / PAUSE / STOP keys, and
+/// the LED visualizer faceplate: SPECTRUM / HISTORY toggles in two equal cells
+/// on top, the visualizer, and the SAVED / REJECTED counters below it. In
+/// landscape the deck is on the left and the visualizer faceplate on the
 /// right.
 class WalkScreen extends ConsumerStatefulWidget {
   const WalkScreen({super.key});
@@ -102,7 +104,6 @@ class _WalkScreenState extends ConsumerState<WalkScreen> {
         ),
       ],
     ];
-    final counters = _Counters(saved: walk.saved, rejected: walk.rejected);
 
     return Scaffold(
       appBar: AeroTopBar(title: 'Walk receiver', status: _statusLed(walk)),
@@ -123,11 +124,7 @@ class _WalkScreenState extends ConsumerState<WalkScreen> {
                           physics: physics,
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              ...controls,
-                              const SizedBox(height: 12),
-                              counters,
-                            ],
+                            children: controls,
                           ),
                         ),
                       ),
@@ -151,8 +148,6 @@ class _WalkScreenState extends ConsumerState<WalkScreen> {
                         ...controls,
                         const SizedBox(height: 12),
                         _VisualizerPanel(walk: walk, height: 150),
-                        const SizedBox(height: 12),
-                        counters,
                       ],
                     ),
                   ),
@@ -228,9 +223,10 @@ class _Deck extends ConsumerWidget {
   }
 }
 
-/// LED visualizer on a faceplate with the SPECTRUM / HISTORY toggle. The
-/// mode comes from Settings; the matching data provider feeds the columns.
-/// Shows the idle pattern unless the walk is running.
+/// LED visualizer on a faceplate: the SPECTRUM / HISTORY toggles share the
+/// full width as two equal cells above it and the SAVED / REJECTED counters
+/// sit below it. The mode comes from Settings; the matching data provider
+/// feeds the columns. Shows the idle pattern unless the walk is running.
 ///
 /// With [height] the visualizer has that height; without it the panel fills
 /// the available height (landscape).
@@ -261,24 +257,24 @@ class _VisualizerPanel extends ConsumerWidget {
         mainAxisSize: h == null ? MainAxisSize.max : MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              AeroToggle(
-                key: WalkScreen.spectrumToggleKey,
-                value: mode == VisualizerMode.spectrum,
-                label: 'SPECTRUM',
-                icon: Icons.equalizer,
-                onChanged: (_) => setMode(VisualizerMode.spectrum),
-              ),
-              AeroToggle(
-                key: WalkScreen.historyToggleKey,
-                value: mode == VisualizerMode.levelHistory,
-                label: 'HISTORY',
-                icon: Icons.show_chart,
-                onChanged: (_) => setMode(VisualizerMode.levelHistory),
-              ),
+          AeroButtonGrid(
+            rows: [
+              [
+                AeroToggle(
+                  key: WalkScreen.spectrumToggleKey,
+                  value: mode == VisualizerMode.spectrum,
+                  label: 'SPECTRUM',
+                  icon: Icons.equalizer,
+                  onChanged: (_) => setMode(VisualizerMode.spectrum),
+                ),
+                AeroToggle(
+                  key: WalkScreen.historyToggleKey,
+                  value: mode == VisualizerMode.levelHistory,
+                  label: 'HISTORY',
+                  icon: Icons.show_chart,
+                  onChanged: (_) => setMode(VisualizerMode.levelHistory),
+                ),
+              ],
             ],
           ),
           const SizedBox(height: 10),
@@ -286,6 +282,8 @@ class _VisualizerPanel extends ConsumerWidget {
             Expanded(child: visualizer)
           else
             SizedBox(height: h, child: visualizer),
+          const SizedBox(height: 10),
+          _Counters(saved: walk.saved, rejected: walk.rejected),
         ],
       ),
     );
@@ -301,26 +299,31 @@ class _Counters extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Expanded(
-          child: AeroLcdDisplay(
-            label: 'SAVED',
-            value: '$saved',
-            glowColor: AsfColors.phosphorEmerald,
-            valueFontSize: 22,
+    // Equal heights: a long value scales down and would otherwise make its
+    // display shorter than the other one.
+    return IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(
+            child: AeroLcdDisplay(
+              label: 'SAVED',
+              value: '$saved',
+              glowColor: AsfColors.phosphorEmerald,
+              valueFontSize: 22,
+            ),
           ),
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: AeroLcdDisplay(
-            label: 'REJECTED',
-            value: '$rejected',
-            glowColor: AsfColors.crimsonPulse,
-            valueFontSize: 22,
+          const SizedBox(width: 12),
+          Expanded(
+            child: AeroLcdDisplay(
+              label: 'REJECTED',
+              value: '$rejected',
+              glowColor: AsfColors.crimsonPulse,
+              valueFontSize: 22,
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }
