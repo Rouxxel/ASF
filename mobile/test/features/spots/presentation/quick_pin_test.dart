@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
@@ -458,6 +459,120 @@ void main() {
         expect(sawFrame, isTrue);
         expect(sawError, isTrue);
         expect(sawSave, isTrue);
+        expect(tester.takeException(), isNull);
+      });
+    }
+
+    for (final size in const [Size(320, 640), Size(640, 320)]) {
+      final label = '${size.width.toInt()}x${size.height.toInt()}';
+
+      testWidgets('tag pills fill 2 equal columns, odd last full width at '
+          '$label with 1.3x text', (tester) async {
+        setSurface(tester, size);
+        await pump(tester, textScale: 1.3);
+
+        final grid = tester.getRect(find.byKey(QuickPinScreen.tagGridKey));
+        Rect pill(SpotTag tag) =>
+            tester.getRect(find.widgetWithText(AeroToggle, tag.label));
+        final presets = SpotTag.presets;
+        expect(presets, hasLength(5));
+        for (var i = 0; i + 1 < presets.length; i += 2) {
+          final left = pill(presets[i]);
+          final right = pill(presets[i + 1]);
+          expect(left.top, moreOrLessEquals(right.top));
+          expect(left.width, moreOrLessEquals(right.width));
+          expect(left.height, moreOrLessEquals(right.height));
+          expect(left.left, moreOrLessEquals(grid.left));
+          expect(right.right, moreOrLessEquals(grid.right));
+          expect(right.left, greaterThan(left.right));
+        }
+        final last = pill(presets.last);
+        expect(last.left, moreOrLessEquals(grid.left));
+        expect(last.right, moreOrLessEquals(grid.right));
+        expect(last.top, greaterThan(pill(presets.first).bottom));
+
+        // The grid spans the faceplate minus its symmetric padding.
+        final plate = tester.getRect(
+          find.ancestor(
+            of: find.byKey(QuickPinScreen.tagGridKey),
+            matching: find.byType(AeroFaceplate),
+          ),
+        );
+        expect(
+          grid.left - plate.left,
+          moreOrLessEquals(plate.right - grid.right),
+        );
+        expect(plate.width - grid.width, lessThanOrEqualTo(40));
+
+        // Labels scale down with the grid instead of wrapping or clipping.
+        for (final tag in presets) {
+          final text = find.descendant(
+            of: find.widgetWithText(AeroToggle, tag.label),
+            matching: find.byType(RichText),
+          );
+          final paragraph = tester.renderObject<RenderParagraph>(text);
+          expect(paragraph.didExceedMaxLines, isFalse, reason: tag.label);
+        }
+        expect(tester.takeException(), isNull);
+      });
+
+      testWidgets('photo button spans the panel; with a photo it shares the '
+          'row equally with REMOVE at $label with 1.3x text', (tester) async {
+        setSurface(tester, size);
+        await pump(tester, textScale: 1.3);
+        final scrollable = find.byType(Scrollable).first;
+        await tester.scrollUntilVisible(
+          find.byKey(QuickPinScreen.photoGridKey),
+          100,
+          scrollable: scrollable,
+        );
+
+        Rect rectOf(Key key) => tester.getRect(find.byKey(key));
+        var grid = rectOf(QuickPinScreen.photoGridKey);
+        final plate = tester.getRect(
+          find.ancestor(
+            of: find.byKey(QuickPinScreen.photoGridKey),
+            matching: find.byType(AeroFaceplate),
+          ),
+        );
+        expect(
+          grid.left - plate.left,
+          moreOrLessEquals(plate.right - grid.right),
+        );
+        expect(plate.width - grid.width, lessThanOrEqualTo(40));
+
+        var button = rectOf(QuickPinScreen.photoButtonKey);
+        expect(find.text('Add photo (optional)'), findsOneWidget);
+        expect(find.byKey(QuickPinScreen.removePhotoKey), findsNothing);
+        expect(button.left, moreOrLessEquals(grid.left));
+        expect(button.right, moreOrLessEquals(grid.right));
+
+        photos.path = 'photos/p.jpg';
+        await ProviderScope.containerOf(
+          tester.element(find.byType(QuickPinScreen)),
+        ).read(pinControllerProvider.notifier).capturePhoto();
+        await tester.pump();
+        await tester.pump();
+        await tester.scrollUntilVisible(
+          find.byKey(QuickPinScreen.photoGridKey),
+          100,
+          scrollable: scrollable,
+        );
+
+        expect(find.text('Retake photo'), findsOneWidget);
+        grid = rectOf(QuickPinScreen.photoGridKey);
+        button = rectOf(QuickPinScreen.photoButtonKey);
+        final remove = rectOf(QuickPinScreen.removePhotoKey);
+        expect(button.left, moreOrLessEquals(grid.left));
+        expect(remove.right, moreOrLessEquals(grid.right));
+        expect(button.width, moreOrLessEquals(remove.width));
+        expect(button.top, moreOrLessEquals(remove.top));
+        expect(button.height, moreOrLessEquals(remove.height));
+        expect(remove.left, greaterThan(button.right));
+        expect(
+          rectOf(QuickPinScreen.photoFrameKey).bottom,
+          lessThanOrEqualTo(grid.top),
+        );
         expect(tester.takeException(), isNull);
       });
     }
