@@ -381,10 +381,12 @@ List<String> _libFiles() {
   return files;
 }
 
-/// Files allowed to define raw colors: the theme and the heatmap dB scale.
+/// Files allowed to define raw colors: the theme, the heatmap dB scale and
+/// the map palette presets (domain color definitions like the dB scale).
 bool _mayDefineColors(String path) =>
     path.startsWith('lib/core/theme/') ||
-    path == 'lib/features/map/domain/db_color_scale.dart';
+    path == 'lib/features/map/domain/db_color_scale.dart' ||
+    path == 'lib/features/map/domain/map_palette.dart';
 
 /// Returns `path:line: text` for every line in [files] matching [pattern].
 List<String> _hits(Iterable<String> files, RegExp pattern) => [

@@ -5,9 +5,10 @@ import 'package:latlong2/latlong.dart';
 
 import '../../../core/theme/tokens.dart';
 import '../../sensing/domain/paired_reading.dart';
+import '../../settings/data/settings_repository.dart';
 import '../data/readings_query.dart';
-import '../domain/db_color_scale.dart';
 import '../domain/heat_cells.dart';
+import '../domain/map_palette.dart';
 
 /// One circle in screen space.
 class HeatCircle {
@@ -35,8 +36,12 @@ class HeatmapPainter extends CustomPainter {
   static const double haloOpacity = 0.45;
 
   /// Projects [cells] through [camera]; the circle radius is half the cell
-  /// width on screen.
-  static List<HeatCircle> project(List<HeatCell> cells, MapCamera camera) {
+  /// width on screen. Circles take their band color from [palette].
+  static List<HeatCircle> project(
+    List<HeatCell> cells,
+    MapCamera camera, {
+    MapPalette palette = MapPalette.standard,
+  }) {
     if (cells.isEmpty) return const [];
     final size = HeatCells.cellSizeDeg(camera.zoom);
     return [
@@ -52,7 +57,7 @@ class HeatmapPainter extends CustomPainter {
           return HeatCircle(
             center,
             radius < minRadius ? minRadius : radius,
-            DbColorScale.colorFor(c.avgDb),
+            palette.colorFor(c.avgDb),
           );
         }(),
     ];
@@ -97,7 +102,8 @@ class HeatmapPainter extends CustomPainter {
 /// flutter_map layer showing recorded readings as an aggregated heatmap.
 ///
 /// Readings come from [readingsInBoundsProvider]; cells are re-aggregated and
-/// re-projected whenever the camera moves or the database changes.
+/// re-projected whenever the camera moves, the database changes or the
+/// [mapPaletteProvider] palette changes.
 class HeatmapLayer extends ConsumerStatefulWidget {
   const HeatmapLayer({super.key});
 
@@ -114,12 +120,15 @@ class _HeatmapLayerState extends ConsumerState<HeatmapLayer> {
     final bounds = ReadingBounds.forViewport(camera.visibleBounds, camera.zoom);
     // Keep showing the previous readings while a new query loads.
     _last = ref.watch(readingsInBoundsProvider(bounds)).value ?? _last;
+    final palette = ref.watch(mapPaletteProvider);
     final cells = HeatCells.aggregate(_last, camera.zoom);
     return IgnorePointer(
       child: CustomPaint(
         key: const ValueKey('heatmap-layer'),
         size: Size.infinite,
-        painter: HeatmapPainter(HeatmapPainter.project(cells, camera)),
+        painter: HeatmapPainter(
+          HeatmapPainter.project(cells, camera, palette: palette),
+        ),
       ),
     );
   }

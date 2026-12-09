@@ -8,6 +8,8 @@ import 'package:mobile/core/theme/widgets/aero_background.dart';
 import 'package:mobile/core/theme/widgets/aero_rotary_knob.dart';
 import 'package:mobile/core/theme/widgets/aero_toggle.dart';
 import 'package:mobile/core/theme/widgets/aero_top_bar.dart';
+import 'package:mobile/features/map/domain/db_color_scale.dart';
+import 'package:mobile/features/map/domain/map_palette.dart';
 import 'package:mobile/features/settings/data/settings_repository.dart';
 import 'package:mobile/features/settings/presentation/settings_screen.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -362,6 +364,134 @@ void main() {
         await newContainer().read(mapLayerModeProvider.future),
         MapLayerMode.both,
       );
+    });
+  });
+
+  group('map palette', () {
+    ProviderContainer newContainer() {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      return container;
+    }
+
+    const pink = Color(0xFFFF00AA);
+
+    test('defaults to the Default preset', () async {
+      final container = newContainer();
+      expect(container.read(mapPaletteProvider), MapPalette.standard);
+      expect(
+        await container.read(mapPaletteSettingsProvider.future),
+        defaultMapPaletteSettings,
+      );
+      expect(container.read(mapPaletteProvider), MapPalette.standard);
+    });
+
+    test('preset persists across a new container', () async {
+      final first = newContainer();
+      await first.read(mapPaletteSettingsProvider.future);
+      await first
+          .read(mapPaletteSettingsProvider.notifier)
+          .setPreset(MapPalettePreset.thermal);
+      expect(first.read(mapPaletteProvider), MapPalette.thermal);
+      final prefs = await SharedPreferences.getInstance();
+      expect(
+        prefs.getString(SettingsRepository.mapPalettePresetKey),
+        'thermal',
+      );
+
+      final second = newContainer();
+      final loaded = await second.read(mapPaletteSettingsProvider.future);
+      expect(loaded.preset, MapPalettePreset.thermal);
+      expect(second.read(mapPaletteProvider), MapPalette.thermal);
+    });
+
+    test('custom colors persist as ARGB ints and select Custom', () async {
+      final first = newContainer();
+      final notifier = first.read(mapPaletteSettingsProvider.notifier);
+      await notifier.setCustomColor(DbBand.orange, pink);
+      final expected = MapPalette.standard.withBand(DbBand.orange, pink);
+      expect(
+        first.read(mapPaletteSettingsProvider).value?.preset,
+        MapPalettePreset.custom,
+      );
+      expect(first.read(mapPaletteProvider), expected);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getStringList(SettingsRepository.mapPaletteCustomKey), [
+        for (final v in expected.toArgb()) '$v',
+      ]);
+
+      // Switching to a preset keeps the custom colors for later.
+      await notifier.setPreset(MapPalettePreset.monoEmerald);
+      expect(first.read(mapPaletteProvider), MapPalette.monoEmerald);
+
+      final second = newContainer();
+      final loaded = await second.read(mapPaletteSettingsProvider.future);
+      expect(loaded.preset, MapPalettePreset.monoEmerald);
+      expect(loaded.custom, expected);
+      await second
+          .read(mapPaletteSettingsProvider.notifier)
+          .setPreset(MapPalettePreset.custom);
+      expect(second.read(mapPaletteProvider), expected);
+    });
+
+    test('resetToDefault restores Default and the default colors', () async {
+      final container = newContainer();
+      final notifier = container.read(mapPaletteSettingsProvider.notifier);
+      await notifier.setCustomColor(DbBand.red, pink);
+      await notifier.resetToDefault();
+      expect(
+        container.read(mapPaletteSettingsProvider).value,
+        defaultMapPaletteSettings,
+      );
+      final second = newContainer();
+      expect(
+        await second.read(mapPaletteSettingsProvider.future),
+        defaultMapPaletteSettings,
+      );
+    });
+
+    test('unknown preset id falls back to Default', () async {
+      SharedPreferences.setMockInitialValues({
+        SettingsRepository.mapPalettePresetKey: 'bogus',
+      });
+      final container = newContainer();
+      expect(
+        (await container.read(mapPaletteSettingsProvider.future)).preset,
+        MapPalettePreset.standard,
+      );
+      expect(container.read(mapPaletteProvider), MapPalette.standard);
+    });
+
+    for (final (name, bad) in <(String, Object)>[
+      ('too few colors', <String>['1', '2', '3']),
+      ('non-numeric colors', <String>['1', '2', '3', 'x']),
+      ('out-of-range colors', <String>['1', '2', '3', '-5']),
+      ('a wrong type', 42),
+    ]) {
+      test('Custom with $name falls back to Default', () async {
+        SharedPreferences.setMockInitialValues({
+          SettingsRepository.mapPalettePresetKey: 'custom',
+          SettingsRepository.mapPaletteCustomKey: bad,
+        });
+        final container = newContainer();
+        expect(
+          await container.read(mapPaletteSettingsProvider.future),
+          defaultMapPaletteSettings,
+        );
+        expect(container.read(mapPaletteProvider), MapPalette.standard);
+      });
+    }
+
+    test('a preset with bad custom colors keeps the preset', () async {
+      SharedPreferences.setMockInitialValues({
+        SettingsRepository.mapPalettePresetKey: 'mono_crimson',
+        SettingsRepository.mapPaletteCustomKey: <String>['oops'],
+      });
+      final loaded = await newContainer().read(
+        mapPaletteSettingsProvider.future,
+      );
+      expect(loaded.preset, MapPalettePreset.monoCrimson);
+      expect(loaded.custom, MapPalette.standard);
     });
   });
 }

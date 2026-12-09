@@ -6,16 +6,22 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:latlong2/latlong.dart';
-import 'package:mobile/core/db/app_database.dart';
+import 'package:mobile/core/db/app_database.dart' show AppDatabase;
 import 'package:mobile/core/db/database_provider.dart';
 import 'package:mobile/features/map/data/readings_query.dart';
 import 'package:mobile/features/map/domain/db_color_scale.dart';
 import 'package:mobile/features/map/domain/heat_cells.dart';
 import 'package:mobile/features/map/domain/map_filter.dart';
+import 'package:mobile/features/map/domain/map_palette.dart';
 import 'package:mobile/features/map/presentation/heatmap_layer.dart';
 import 'package:mobile/features/map/presentation/map_providers.dart';
+import 'package:mobile/features/map/presentation/spot_markers_layer.dart';
 import 'package:mobile/features/sensing/domain/paired_reading.dart';
+import 'package:mobile/features/settings/data/settings_repository.dart';
+import 'package:mobile/features/spots/data/spot_providers.dart';
+import 'package:mobile/features/spots/domain/spot.dart';
 import 'package:mobile/features/walk/data/reading_repository.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 PairedReading reading(double lat, double lon, double db, [DateTime? at]) =>
     PairedReading(
@@ -94,6 +100,109 @@ void main() {
         const Size(100, 100),
       );
       expect(painter.drawnCount, 0);
+    });
+
+    test('colors circles from the given palette', () {
+      final levels = [30.0, 50.0, 70.0, 90.0];
+      final cells = [
+        for (var i = 0; i < levels.length; i++)
+          HeatCell(
+            centerLat: 0,
+            centerLng: i * 0.5,
+            avgDb: levels[i],
+            count: 1,
+          ),
+      ];
+      final circles = HeatmapPainter.project(
+        cells,
+        _FakeCamera.camera,
+        palette: MapPalette.thermal,
+      );
+      expect(circles.map((c) => c.color), MapPalette.thermal.colors);
+      expect(
+        HeatmapPainter.project(cells, _FakeCamera.camera).map((c) => c.color),
+        [for (final db in levels) DbColorScale.colorFor(db)],
+      );
+    });
+  });
+
+  group('HeatmapLayer palette', () {
+    setUp(() => SharedPreferences.setMockInitialValues({}));
+
+    Spot spot(int id, double db) => Spot(
+      id: id,
+      title: 'Spot $id',
+      latitude: 10,
+      longitude: 20,
+      dbAvg: db,
+      createdAt: DateTime(2026),
+    );
+
+    Color markerColor(WidgetTester tester, int id) {
+      final box = tester.widget<DecoratedBox>(
+        find
+            .descendant(
+              of: find.byKey(ValueKey('spot-marker-$id')),
+              matching: find.byType(DecoratedBox),
+            )
+            .first,
+      );
+      return (box.decoration as BoxDecoration).color!;
+    }
+
+    testWidgets('dots follow the palette and repaint on change; spot '
+        'markers keep DbColorScale', (tester) async {
+      final container = ProviderContainer(
+        overrides: [
+          readingsInBoundsProvider.overrideWith(
+            (ref, bounds) async => [
+              reading(10, 20, 30),
+              reading(10.001, 20, 90),
+            ],
+          ),
+          spotsProvider.overrideWith(
+            (ref) => Stream.value([spot(1, 30), spot(2, 90)]),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: Directionality(
+            textDirection: TextDirection.ltr,
+            child: FlutterMap(
+              options: const MapOptions(
+                initialCenter: LatLng(10, 20),
+                initialZoom: 15,
+              ),
+              children: const [HeatmapLayer(), SpotMarkersLayer()],
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      await tester.runAsync(
+        () => container.read(mapPaletteSettingsProvider.future),
+      );
+      await tester.pump();
+      Set<Color> dotColors() =>
+          currentPainter(tester).circles.map((c) => c.color).toSet();
+      expect(dotColors(), {DbBandColors.green, DbBandColors.red});
+
+      await tester.runAsync(
+        () => container
+            .read(mapPaletteSettingsProvider.notifier)
+            .setPreset(MapPalettePreset.colorblindSafe),
+      );
+      await tester.pump();
+      expect(dotColors(), {
+        MapPalette.colorblindSafe.green,
+        MapPalette.colorblindSafe.red,
+      });
+      expect(markerColor(tester, 1), DbBandColors.green);
+      expect(markerColor(tester, 2), DbBandColors.red);
     });
   });
 

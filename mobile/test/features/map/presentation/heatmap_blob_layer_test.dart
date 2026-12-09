@@ -15,10 +15,13 @@ import 'package:mobile/features/map/data/readings_query.dart';
 import 'package:mobile/features/map/domain/db_color_scale.dart';
 import 'package:mobile/features/map/domain/heat_cells.dart';
 import 'package:mobile/features/map/domain/map_filter.dart';
+import 'package:mobile/features/map/domain/map_palette.dart';
 import 'package:mobile/features/map/presentation/filter_providers.dart';
 import 'package:mobile/features/map/presentation/heatmap_blob_layer.dart';
 import 'package:mobile/features/sensing/domain/paired_reading.dart';
+import 'package:mobile/features/settings/data/settings_repository.dart';
 import 'package:mobile/features/walk/data/reading_repository.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 const center = LatLng(52.52, 13.405);
 const viewSize = Size(400, 800);
@@ -46,9 +49,13 @@ PairedReading reading(double lat, double lon, double db) => PairedReading(
 );
 
 /// Rasterizes [pools] and returns straight (non-premultiplied) RGBA bytes.
-Future<Uint8List> rasterize(List<HeatPool> pools, Size size) async {
+Future<Uint8List> rasterize(
+  List<HeatPool> pools,
+  Size size, {
+  MapPalette palette = MapPalette.standard,
+}) async {
   final recorder = ui.PictureRecorder();
-  HeatmapBlobPainter(pools).paint(Canvas(recorder), size);
+  HeatmapBlobPainter(pools, palette: palette).paint(Canvas(recorder), size);
   final picture = recorder.endRecording();
   final image = await picture.toImage(size.width.toInt(), size.height.toInt());
   final data = await image.toByteData(
@@ -148,8 +155,11 @@ void main() {
         for (var i = 0; i < levels.length; i++)
           cell(center.latitude, center.longitude + i * 5 * step, levels[i]),
       ], camera);
-      expect(pools.map((p) => p.color), [
+      expect(pools.map((p) => p.colorIn(MapPalette.standard)), [
         for (final db in levels) DbColorScale.colorFor(db),
+      ]);
+      expect(pools.map((p) => p.colorIn(MapPalette.thermal)), [
+        for (final db in levels) MapPalette.thermal.colorFor(db),
       ]);
       expect(pools.map((p) => p.band), [
         DbBand.green,
@@ -186,6 +196,36 @@ void main() {
         // Corner far outside the pool stays transparent.
         expect(bytes[3], 0);
       }
+    });
+
+    test('a lone pool core has the palette color for its band', () async {
+      const size = Size(64, 64);
+      for (final palette in [MapPalette.thermal, MapPalette.monoCrimson]) {
+        for (final band in DbBand.values) {
+          final bytes = await rasterize(
+            [HeatPool(center: const Offset(32, 32), radius: 24, band: band)],
+            size,
+            palette: palette,
+          );
+          const i = (32 * 64 + 32) * 4;
+          final color = palette.colorForBand(band);
+          expect(bytes[i] / 255, closeTo(color.r, 0.03), reason: '$band r');
+          expect(bytes[i + 1] / 255, closeTo(color.g, 0.03), reason: '$band g');
+          expect(bytes[i + 2] / 255, closeTo(color.b, 0.03), reason: '$band b');
+        }
+      }
+    });
+
+    test('repaints when the palette changes', () {
+      final pools = [
+        HeatPool(center: Offset.zero, radius: 10, band: DbBand.green),
+      ];
+      final a = HeatmapBlobPainter(pools);
+      expect(a.shouldRepaint(HeatmapBlobPainter(pools)), isFalse);
+      expect(
+        a.shouldRepaint(HeatmapBlobPainter(pools, palette: MapPalette.thermal)),
+        isTrue,
+      );
     });
 
     test('peak alpha never exceeds 0.5 however many pools stack', () async {
@@ -282,6 +322,51 @@ void main() {
                 .widget<CustomPaint>(find.byKey(HeatmapBlobLayer.paintKey))
                 .painter!
             as HeatmapBlobPainter;
+
+    testWidgets('paints with the palette from mapPaletteProvider', (
+      tester,
+    ) async {
+      SharedPreferences.setMockInitialValues({});
+      final container = ProviderContainer(
+        overrides: [
+          readingsInBoundsProvider.overrideWith(
+            (ref, bounds) async => [
+              reading(center.latitude, center.longitude, 70),
+            ],
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const Directionality(
+            textDirection: TextDirection.ltr,
+            child: FlutterMap(
+              options: MapOptions(initialCenter: center, initialZoom: 17),
+              children: [HeatmapBlobLayer()],
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.runAsync(
+        () => container.read(mapPaletteSettingsProvider.future),
+      );
+      await tester.pump();
+      expect(painterOf(tester).palette, MapPalette.standard);
+      expect(painterOf(tester).pools, hasLength(1));
+
+      await tester.runAsync(
+        () => container
+            .read(mapPaletteSettingsProvider.notifier)
+            .setCustomColor(DbBand.orange, const Color(0xFF00AAFF)),
+      );
+      await tester.pump();
+      final palette = painterOf(tester).palette;
+      expect(palette, container.read(mapPaletteProvider));
+      expect(palette.orange, const Color(0xFF00AAFF));
+    });
 
     testWidgets('ignores pointer events', (tester) async {
       var taps = 0;
