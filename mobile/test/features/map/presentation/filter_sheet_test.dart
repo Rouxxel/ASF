@@ -969,4 +969,80 @@ void main() {
       }
     });
   }
+
+  for (final size in const [Size(320, 640), Size(360, 800), Size(640, 320)]) {
+    final name = '${size.width.toInt()}x${size.height.toInt()}';
+
+    testWidgets('modal sheet stays below the status bar at $name with 1.3x '
+        'text', (tester) async {
+      const statusBar = 24.0;
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      tester.view.padding = const FakeViewPadding(top: statusBar);
+      tester.view.viewPadding = const FakeViewPadding(top: statusBar);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearAllTestValues);
+      final container = ProviderContainer(
+        overrides: [filterClockProvider.overrideWithValue(() => _now)],
+      );
+      addTearDown(container.dispose);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: asfTheme(),
+            home: Scaffold(
+              body: Builder(
+                builder: (context) => Center(
+                  child: TextButton(
+                    onPressed: () => showFilterSheet(context),
+                    child: const Text('open'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      expect(find.byType(FilterSheet), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      // The whole rounded panel, top edge included, sits below the status
+      // bar and inside the screen, capped below the full height.
+      final panel = tester.getRect(find.byType(GlassPanel));
+      expect(panel.top, greaterThanOrEqualTo(statusBar));
+      expect(panel.bottom, lessThanOrEqualTo(size.height));
+      expect(
+        panel.height,
+        lessThanOrEqualTo((size.height - statusBar) * 0.88 + 0.01),
+      );
+
+      final title = find.text('FILTERS');
+      final titleRect = tester.getRect(title);
+      expect(titleRect.top, greaterThanOrEqualTo(panel.top));
+      expect(titleRect.bottom, lessThanOrEqualTo(panel.bottom));
+
+      // RESET is reached by scrolling inside the sheet; the title and the
+      // panel stay where they are.
+      container.read(mapFilterProvider.notifier).setMaxDb(60);
+      await tester.pump();
+      final reset = find.byKey(FilterSheet.resetKey);
+      await tester.ensureVisible(reset);
+      await tester.pumpAndSettle();
+      final resetRect = tester.getRect(reset);
+      expect(resetRect.top, greaterThanOrEqualTo(panel.top));
+      expect(resetRect.bottom, lessThanOrEqualTo(panel.bottom));
+      expect(tester.getRect(find.byType(GlassPanel)), panel);
+      expect(tester.getRect(title), titleRect);
+      expect(title.hitTestable(), findsOneWidget);
+
+      await tester.tap(reset);
+      await tester.pump();
+      expect(container.read(mapFilterProvider), MapFilter());
+      expect(tester.takeException(), isNull);
+    });
+  }
 }

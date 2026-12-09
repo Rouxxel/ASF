@@ -20,11 +20,14 @@ const double filterMinDb = 30;
 /// Highest value of the max dB slider. At this value the limit is off.
 const double filterMaxDb = 100;
 
-/// Opens the filter sheet as a modal bottom sheet.
+/// Opens the filter sheet as a modal bottom sheet. The sheet stays below the
+/// top safe-area inset and is capped at [FilterSheet.maxHeightFactor] of the
+/// space below it.
 Future<void> showFilterSheet(BuildContext context) {
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
+    useSafeArea: true,
     showDragHandle: false,
     backgroundColor: AsfColors.black.withValues(alpha: 0),
     builder: (_) => const FilterSheet(),
@@ -257,6 +260,10 @@ class FilterSheet extends ConsumerStatefulWidget {
   /// Widest the sheet grows on tablets and in landscape.
   static const double maxWidth = 560;
 
+  /// Tallest the sheet grows, as a share of the height it is given (the
+  /// space below the top safe-area inset when opened by [showFilterSheet]).
+  static const double maxHeightFactor = 0.88;
+
   /// Key of the map layer switch.
   static const Key layerSwitchKey = ValueKey('filter-map-layers');
 
@@ -455,211 +462,241 @@ class _FilterSheetState extends ConsumerState<FilterSheet> {
       color: AsfColors.crimsonHairline,
     );
 
-    return SafeArea(
-      child: Align(
+    final title = Text(
+      'FILTERS',
+      maxLines: 1,
+      softWrap: false,
+      overflow: TextOverflow.ellipsis,
+      style: text.titleLarge?.copyWith(
+        color: AsfColors.textPrimary,
+        letterSpacing: 2,
+        fontWeight: FontWeight.w700,
+        shadows: AsfShadows.text,
+      ),
+    );
+
+    // The grab bar and the title stay pinned; everything below them scrolls
+    // inside the panel once the sheet reaches its height cap.
+    return LayoutBuilder(
+      builder: (context, constraints) => Align(
         alignment: Alignment.bottomCenter,
         heightFactor: 1,
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: FilterSheet.maxWidth),
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: GlassPanel(
-              padding: EdgeInsets.zero,
-              borderRadius: const BorderRadius.all(Radius.circular(24)),
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+          constraints: BoxConstraints(
+            maxWidth: FilterSheet.maxWidth,
+            maxHeight: constraints.hasBoundedHeight
+                ? constraints.maxHeight * FilterSheet.maxHeightFactor
+                : double.infinity,
+          ),
+          child: SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: GlassPanel(
+                padding: EdgeInsets.zero,
+                borderRadius: const BorderRadius.all(Radius.circular(24)),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    const _GrabHandle(),
-                    const SizedBox(height: 10),
-                    Text(
-                      'FILTERS',
-                      maxLines: 1,
-                      softWrap: false,
-                      overflow: TextOverflow.ellipsis,
-                      style: text.titleLarge?.copyWith(
-                        color: AsfColors.textPrimary,
-                        letterSpacing: 2,
-                        fontWeight: FontWeight.w700,
-                        shadows: AsfShadows.text,
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-                    sectionLabel('MAP LAYERS'),
-                    const SizedBox(height: 8),
-                    AeroSegmentedSwitch<MapLayerMode>(
-                      key: FilterSheet.layerSwitchKey,
-                      semanticsLabel: 'Map layers',
-                      columns: 2,
-                      segments: FilterSheet._layerSegments,
-                      value: layerMode,
-                      onChanged: (value) => ref
-                          .read(mapLayerModeProvider.notifier)
-                          .setMode(value),
-                    ),
-                    sectionDivider(FilterSheet.layerDividerKey),
-                    Row(
-                      children: [
-                        Expanded(child: sectionLabel('MAX LOUDNESS')),
-                        const SizedBox(width: 12),
-                        LedReadout(
-                          key: const Key('filter-max-db-readout'),
-                          value: limitLabel,
-                          color: limit == null
-                              ? AsfColors.phosphorEmerald
-                              : AsfColors.crimsonPulse,
-                          fontSize: 16,
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-                    AeroSlider(
-                      key: const Key('filter-max-db'),
-                      min: filterMinDb,
-                      max: filterMaxDb,
-                      divisions: (filterMaxDb - filterMinDb).round(),
-                      value: limit ?? filterMaxDb,
-                      label: limitLabel,
-                      semanticFormatterCallback: (value) =>
-                          value >= filterMaxDb ? 'Off' : '${value.round()} dB',
-                      onChanged: (value) => notifier.setMaxDb(
-                        value >= filterMaxDb ? null : value,
-                      ),
-                    ),
-                    sectionDivider(FilterSheet.loudnessDividerKey),
-                    sectionLabel('TIME OF DAY'),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        for (final window in TimeWindow.values)
-                          AeroToggle(
-                            key: Key('filter-window-${window.name}'),
-                            label: _windowLabel(window),
-                            value: filter.windows.contains(window),
-                            onChanged: (_) => _toggleWindow(window),
-                          ),
-                        FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: AeroToggle(
-                            key: FilterSheet.customTimeKey,
-                            label: 'Custom range',
-                            icon: Icons.schedule,
-                            value: customOn,
-                            onChanged: _setCustomTime,
-                          ),
-                        ),
-                      ],
-                    ),
-                    if (customOn) ...[
-                      const SizedBox(height: 10),
-                      Row(
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          AeroHardwareKey(
-                            key: FilterSheet.timeFromKey,
-                            icon: Icons.schedule,
-                            label: 'FROM',
-                            active: startMinutes != null,
-                            onPressed: () => _pickTime(start: true),
-                          ),
-                          const SizedBox(width: 8),
-                          AeroHardwareKey(
-                            key: FilterSheet.timeToKey,
-                            icon: Icons.update,
-                            label: 'TO',
-                            active: endMinutes != null,
-                            onPressed: () => _pickTime(start: false),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: AeroLcdDisplay(
-                              key: FilterSheet.timeLcdKey,
-                              label: 'RANGE',
-                              value:
-                                  '${formatFilterMinutes(startMinutes)} - '
-                                  '${formatFilterMinutes(endMinutes)}',
-                              glowColor: range == null
-                                  ? AsfColors.amberPeak
-                                  : AsfColors.phosphorEmerald,
-                              valueFontSize: 18,
-                            ),
-                          ),
+                          const _GrabHandle(),
+                          const SizedBox(height: 10),
+                          title,
                         ],
                       ),
-                    ],
-                    const SizedBox(height: 16),
-                    sectionLabel('DATE'),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        for (final p in FilterDatePreset.values)
-                          FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: AeroToggle(
-                              key: FilterSheet.datePresetKey(p),
-                              label: p.label,
-                              icon: p == FilterDatePreset.custom
-                                  ? Icons.date_range
-                                  : null,
-                              value: p == preset,
-                              onChanged: (_) => _selectDatePreset(p),
+                    ),
+                    Flexible(
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            sectionLabel('MAP LAYERS'),
+                            const SizedBox(height: 8),
+                            AeroSegmentedSwitch<MapLayerMode>(
+                              key: FilterSheet.layerSwitchKey,
+                              semanticsLabel: 'Map layers',
+                              columns: 2,
+                              segments: FilterSheet._layerSegments,
+                              value: layerMode,
+                              onChanged: (value) => ref
+                                  .read(mapLayerModeProvider.notifier)
+                                  .setMode(value),
                             ),
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    AeroLcdDisplay(
-                      key: FilterSheet.dateLcdKey,
-                      label: 'DATES',
-                      value: dateLabel,
-                      valueFontSize: 18,
-                    ),
-                    const SizedBox(height: 12),
-                    sectionLabel('MONTHS'),
-                    const SizedBox(height: 8),
-                    _MonthGrid(
-                      selected: filter.months,
-                      onToggle: notifier.toggleMonth,
-                    ),
-                    const SizedBox(height: 12),
-                    sectionLabel('DAYS'),
-                    const SizedBox(height: 8),
-                    AeroSegmentedSwitch<DayKind?>(
-                      key: FilterSheet.dayKindSwitchKey,
-                      semanticsLabel: 'Days',
-                      segments: FilterSheet._daySegments,
-                      value: filter.dayKind,
-                      onChanged: notifier.setDayKind,
-                    ),
-                    sectionDivider(FilterSheet.dateDividerKey),
-                    sectionLabel('SPOT TAGS'),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        for (final tag in SpotTag.presets)
-                          AeroToggle(
-                            key: Key('filter-tag-${tag.label}'),
-                            label: tag.label,
-                            value: filter.tags.contains(tag.label),
-                            onChanged: (_) => notifier.toggleTag(tag.label),
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 20),
-                    SizedBox(
-                      width: double.infinity,
-                      child: AeroHardwareKey(
-                        key: FilterSheet.resetKey,
-                        icon: Icons.restart_alt,
-                        label: 'RESET',
-                        onPressed: _reset,
+                            sectionDivider(FilterSheet.layerDividerKey),
+                            Row(
+                              children: [
+                                Expanded(child: sectionLabel('MAX LOUDNESS')),
+                                const SizedBox(width: 12),
+                                LedReadout(
+                                  key: const Key('filter-max-db-readout'),
+                                  value: limitLabel,
+                                  color: limit == null
+                                      ? AsfColors.phosphorEmerald
+                                      : AsfColors.crimsonPulse,
+                                  fontSize: 16,
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            AeroSlider(
+                              key: const Key('filter-max-db'),
+                              min: filterMinDb,
+                              max: filterMaxDb,
+                              divisions: (filterMaxDb - filterMinDb).round(),
+                              value: limit ?? filterMaxDb,
+                              label: limitLabel,
+                              semanticFormatterCallback: (value) =>
+                                  value >= filterMaxDb
+                                  ? 'Off'
+                                  : '${value.round()} dB',
+                              onChanged: (value) => notifier.setMaxDb(
+                                value >= filterMaxDb ? null : value,
+                              ),
+                            ),
+                            sectionDivider(FilterSheet.loudnessDividerKey),
+                            sectionLabel('TIME OF DAY'),
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: [
+                                for (final window in TimeWindow.values)
+                                  AeroToggle(
+                                    key: Key('filter-window-${window.name}'),
+                                    label: _windowLabel(window),
+                                    value: filter.windows.contains(window),
+                                    onChanged: (_) => _toggleWindow(window),
+                                  ),
+                                FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: AeroToggle(
+                                    key: FilterSheet.customTimeKey,
+                                    label: 'Custom range',
+                                    icon: Icons.schedule,
+                                    value: customOn,
+                                    onChanged: _setCustomTime,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            if (customOn) ...[
+                              const SizedBox(height: 10),
+                              Row(
+                                children: [
+                                  AeroHardwareKey(
+                                    key: FilterSheet.timeFromKey,
+                                    icon: Icons.schedule,
+                                    label: 'FROM',
+                                    active: startMinutes != null,
+                                    onPressed: () => _pickTime(start: true),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  AeroHardwareKey(
+                                    key: FilterSheet.timeToKey,
+                                    icon: Icons.update,
+                                    label: 'TO',
+                                    active: endMinutes != null,
+                                    onPressed: () => _pickTime(start: false),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: AeroLcdDisplay(
+                                      key: FilterSheet.timeLcdKey,
+                                      label: 'RANGE',
+                                      value:
+                                          '${formatFilterMinutes(startMinutes)} - '
+                                          '${formatFilterMinutes(endMinutes)}',
+                                      glowColor: range == null
+                                          ? AsfColors.amberPeak
+                                          : AsfColors.phosphorEmerald,
+                                      valueFontSize: 18,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                            const SizedBox(height: 16),
+                            sectionLabel('DATE'),
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: [
+                                for (final p in FilterDatePreset.values)
+                                  FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: AeroToggle(
+                                      key: FilterSheet.datePresetKey(p),
+                                      label: p.label,
+                                      icon: p == FilterDatePreset.custom
+                                          ? Icons.date_range
+                                          : null,
+                                      value: p == preset,
+                                      onChanged: (_) => _selectDatePreset(p),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            AeroLcdDisplay(
+                              key: FilterSheet.dateLcdKey,
+                              label: 'DATES',
+                              value: dateLabel,
+                              valueFontSize: 18,
+                            ),
+                            const SizedBox(height: 12),
+                            sectionLabel('MONTHS'),
+                            const SizedBox(height: 8),
+                            _MonthGrid(
+                              selected: filter.months,
+                              onToggle: notifier.toggleMonth,
+                            ),
+                            const SizedBox(height: 12),
+                            sectionLabel('DAYS'),
+                            const SizedBox(height: 8),
+                            AeroSegmentedSwitch<DayKind?>(
+                              key: FilterSheet.dayKindSwitchKey,
+                              semanticsLabel: 'Days',
+                              segments: FilterSheet._daySegments,
+                              value: filter.dayKind,
+                              onChanged: notifier.setDayKind,
+                            ),
+                            sectionDivider(FilterSheet.dateDividerKey),
+                            sectionLabel('SPOT TAGS'),
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: [
+                                for (final tag in SpotTag.presets)
+                                  AeroToggle(
+                                    key: Key('filter-tag-${tag.label}'),
+                                    label: tag.label,
+                                    value: filter.tags.contains(tag.label),
+                                    onChanged: (_) =>
+                                        notifier.toggleTag(tag.label),
+                                  ),
+                              ],
+                            ),
+                            const SizedBox(height: 20),
+                            SizedBox(
+                              width: double.infinity,
+                              child: AeroHardwareKey(
+                                key: FilterSheet.resetKey,
+                                icon: Icons.restart_alt,
+                                label: 'RESET',
+                                onPressed: _reset,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ],
