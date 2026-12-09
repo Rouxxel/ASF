@@ -7,7 +7,6 @@ import '../../../core/theme/widgets/aero_lcd_display.dart';
 import '../../../core/theme/widgets/aero_segmented_switch.dart';
 import '../../../core/theme/widgets/aero_slider.dart';
 import '../../../core/theme/widgets/aero_toggle.dart';
-import '../../../core/theme/widgets/gel_button.dart';
 import '../../../core/theme/widgets/glass_panel.dart';
 import '../../../core/theme/widgets/led_readout.dart';
 import '../../settings/data/settings_repository.dart';
@@ -248,10 +247,10 @@ String formatFilterDay(DateTime? day) => day == null
 
 /// Smoked-glass sheet (AESTHETIC.md section 7.E) with a MAP LAYERS
 /// subsection on top (a 2x2 switch for the persisted layer mode, a display
-/// preference that Reset leaves alone), then the filter controls: a hardware
-/// max dB slider, TIME OF DAY (part-of-day pills or a custom FROM/TO range),
-/// DATE (presets, months and kind of day), spot tag pills and a gel Reset
-/// button.
+/// preference that Reset leaves alone), then the filter controls in groups
+/// split by crimson hairlines: a hardware MAX LOUDNESS slider; TIME OF DAY
+/// (part-of-day pills or a custom FROM/TO range), DATE (presets), MONTHS and
+/// DAYS; SPOT TAGS pills. A full-width RESET hardware key closes the sheet.
 class FilterSheet extends ConsumerStatefulWidget {
   const FilterSheet({super.key});
 
@@ -263,6 +262,15 @@ class FilterSheet extends ConsumerStatefulWidget {
 
   /// Key of the divider between the map layers and the filters.
   static const Key layerDividerKey = ValueKey('filter-map-layers-divider');
+
+  /// Key of the divider between MAX LOUDNESS and the time and date filters.
+  static const Key loudnessDividerKey = ValueKey('filter-loudness-divider');
+
+  /// Key of the divider between the time and date filters and SPOT TAGS.
+  static const Key dateDividerKey = ValueKey('filter-date-divider');
+
+  /// Key of the full-width RESET key.
+  static const Key resetKey = ValueKey('filter-reset');
 
   /// Key of the "Custom range" toggle of TIME OF DAY.
   static const Key customTimeKey = ValueKey('filter-time-custom');
@@ -440,6 +448,13 @@ class _FilterSheetState extends ConsumerState<FilterSheet> {
       style: sectionStyle,
     );
 
+    Widget sectionDivider(Key key) => Divider(
+      key: key,
+      height: 28,
+      thickness: 1,
+      color: AsfColors.crimsonHairline,
+    );
+
     return SafeArea(
       child: Align(
         alignment: Alignment.bottomCenter,
@@ -484,15 +499,10 @@ class _FilterSheetState extends ConsumerState<FilterSheet> {
                           .read(mapLayerModeProvider.notifier)
                           .setMode(value),
                     ),
-                    const Divider(
-                      key: FilterSheet.layerDividerKey,
-                      height: 28,
-                      thickness: 1,
-                      color: AsfColors.crimsonHairline,
-                    ),
+                    sectionDivider(FilterSheet.layerDividerKey),
                     Row(
                       children: [
-                        Expanded(child: sectionLabel('Max loudness')),
+                        Expanded(child: sectionLabel('MAX LOUDNESS')),
                         const SizedBox(width: 12),
                         LedReadout(
                           key: const Key('filter-max-db-readout'),
@@ -518,7 +528,7 @@ class _FilterSheetState extends ConsumerState<FilterSheet> {
                         value >= filterMaxDb ? null : value,
                       ),
                     ),
-                    const SizedBox(height: 8),
+                    sectionDivider(FilterSheet.loudnessDividerKey),
                     sectionLabel('TIME OF DAY'),
                     const SizedBox(height: 8),
                     Wrap(
@@ -626,8 +636,8 @@ class _FilterSheetState extends ConsumerState<FilterSheet> {
                       value: filter.dayKind,
                       onChanged: notifier.setDayKind,
                     ),
-                    const SizedBox(height: 16),
-                    sectionLabel('Spot tags'),
+                    sectionDivider(FilterSheet.dateDividerKey),
+                    sectionLabel('SPOT TAGS'),
                     const SizedBox(height: 8),
                     Wrap(
                       spacing: 8,
@@ -643,17 +653,13 @@ class _FilterSheetState extends ConsumerState<FilterSheet> {
                       ],
                     ),
                     const SizedBox(height: 20),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: GelButton(
-                        key: const Key('filter-reset'),
+                    SizedBox(
+                      width: double.infinity,
+                      child: AeroHardwareKey(
+                        key: FilterSheet.resetKey,
+                        icon: Icons.restart_alt,
+                        label: 'RESET',
                         onPressed: _reset,
-                        child: const Text(
-                          'Reset',
-                          maxLines: 1,
-                          softWrap: false,
-                          overflow: TextOverflow.ellipsis,
-                        ),
                       ),
                     ),
                   ],
