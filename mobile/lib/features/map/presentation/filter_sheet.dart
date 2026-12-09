@@ -281,11 +281,17 @@ class FilterSheet extends ConsumerStatefulWidget {
   /// Key of the divider between the map layers and the filters.
   static const Key layerDividerKey = ValueKey('filter-map-layers-divider');
 
-  /// Key of the divider between MAX LOUDNESS and the time and date filters.
+  /// Key of the divider between MAX LOUDNESS and TIME OF DAY.
   static const Key loudnessDividerKey = ValueKey('filter-loudness-divider');
 
-  /// Key of the divider between the time and date filters and SPOT TAGS.
+  /// Key of the divider between TIME OF DAY and DATE.
+  static const Key timeDateDividerKey = ValueKey('filter-time-date-divider');
+
+  /// Key of the divider between DATE/MONTHS/DAYS and SPOT TAGS.
   static const Key dateDividerKey = ValueKey('filter-date-divider');
+
+  /// Key of the divider between MONTHS and DAYS.
+  static const Key monthsDaysDividerKey = ValueKey('filter-months-days-divider');
 
   /// Key of the full-width RESET key.
   static const Key resetKey = ValueKey('filter-reset');
@@ -656,7 +662,7 @@ class _FilterSheetState extends ConsumerState<FilterSheet> {
                                 ),
                               ),
                             ),
-                            const SizedBox(height: 16),
+                            sectionDivider(FilterSheet.timeDateDividerKey),
                             KeyedSubtree(
                               key: FilterSheet.dateTitleRowKey,
                               child: sectionLabel('DATE'),
@@ -681,7 +687,6 @@ class _FilterSheetState extends ConsumerState<FilterSheet> {
                             ),
                             const SizedBox(height: 12),
                             sectionLabel('MONTHS'),
-                            const SizedBox(height: 8),
                             AeroButtonGrid(
                               key: FilterSheet.monthGridKey,
                               rows: AeroButtonGrid.chunk([
@@ -695,7 +700,7 @@ class _FilterSheetState extends ConsumerState<FilterSheet> {
                                   ),
                               ], columns: 3),
                             ),
-                            const SizedBox(height: 12),
+                            sectionDivider(FilterSheet.monthsDaysDividerKey),
                             sectionLabel('DAYS'),
                             const SizedBox(height: 8),
                             AeroSegmentedSwitch<DayKind?>(
