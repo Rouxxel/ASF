@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/theme/asf_theme.dart';
 import '../../../core/theme/tokens.dart';
 import '../../../core/theme/widgets/aero_hardware_key.dart';
 import '../../../core/theme/widgets/aero_lcd_display.dart';
@@ -248,12 +249,21 @@ String formatFilterDay(DateTime? day) => day == null
     ? '--'
     : '${_two(day.day)} ${_monthNames[day.month - 1]} ${day.year}';
 
+/// `DD.MM.YY` for [day], or `--` when null. Short form of [formatFilterDay]
+/// for narrow layouts.
+String formatFilterDayShort(DateTime? day) => day == null
+    ? '--'
+    : '${_two(day.day)}.${_two(day.month)}.${_two(day.year % 100)}';
+
 /// Smoked-glass sheet (AESTHETIC.md section 7.E) with a MAP LAYERS
 /// subsection on top (a 2x2 switch for the persisted layer mode, a display
 /// preference that Reset leaves alone), then the filter controls in groups
 /// split by crimson hairlines: a hardware MAX LOUDNESS slider; TIME OF DAY
-/// (part-of-day pills or a custom FROM/TO range), DATE (presets), MONTHS and
-/// DAYS; SPOT TAGS pills. A full-width RESET hardware key closes the sheet.
+/// (part-of-day pills, a Custom range toggle and FROM/TO keys with a range
+/// LCD that stay visible but inert until Custom range is on), DATE (presets,
+/// with the date range LCD in the title row), MONTHS and DAYS; SPOT TAGS
+/// pills. Every group of pills is a [FilterButtonGrid]. A full-width RESET
+/// hardware key closes the sheet.
 class FilterSheet extends ConsumerStatefulWidget {
   const FilterSheet({super.key});
 
@@ -291,8 +301,31 @@ class FilterSheet extends ConsumerStatefulWidget {
   /// Key of the LCD showing the custom time range.
   static const Key timeLcdKey = ValueKey('filter-time-lcd');
 
-  /// Key of the LCD showing the date range.
+  /// Key of the LCD showing the date range, right-aligned in the DATE title
+  /// row.
   static const Key dateLcdKey = ValueKey('filter-date-lcd');
+
+  /// Key of the DATE title row.
+  static const Key dateTitleRowKey = ValueKey('filter-date-title');
+
+  /// Key of the [Opacity] dimming the time range LCD while Custom range is
+  /// off.
+  static const Key timeLcdDimKey = ValueKey('filter-time-lcd-dim');
+
+  /// Opacity of the time range LCD while Custom range is off.
+  static const double inertOpacity = 0.45;
+
+  /// Key of the TIME OF DAY button grid.
+  static const Key timeGridKey = ValueKey('filter-time-grid');
+
+  /// Key of the DATE preset grid.
+  static const Key dateGridKey = ValueKey('filter-date-grid');
+
+  /// Key of the MONTHS grid.
+  static const Key monthGridKey = ValueKey('filter-month-grid');
+
+  /// Key of the SPOT TAGS grid.
+  static const Key tagGridKey = ValueKey('filter-tag-grid');
 
   /// Key of the DAYS switch (All, Weekdays, Weekends).
   static const Key dayKindSwitchKey = ValueKey('filter-days');
@@ -437,10 +470,6 @@ class _FilterSheetState extends ConsumerState<FilterSheet> {
     final startMinutes = range?.startMinutes ?? _pendingStart;
     final endMinutes = range?.endMinutes ?? _pendingEnd;
     final preset = FilterDatePreset.of(filter, now);
-    final dateLabel = filter.fromDate == null && filter.toDate == null
-        ? 'ALL TIME'
-        : '${formatFilterDay(filter.fromDate)} - '
-              '${formatFilterDay(filter.toDate)}';
 
     final sectionStyle = text.titleSmall?.copyWith(
       color: AsfColors.textMuted,
@@ -563,100 +592,112 @@ class _FilterSheetState extends ConsumerState<FilterSheet> {
                             sectionDivider(FilterSheet.loudnessDividerKey),
                             sectionLabel('TIME OF DAY'),
                             const SizedBox(height: 8),
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 8,
-                              children: [
-                                for (final window in TimeWindow.values)
+                            FilterButtonGrid(
+                              key: FilterSheet.timeGridKey,
+                              rows: [
+                                ...FilterButtonGrid.chunk([
+                                  for (final window in TimeWindow.values)
+                                    AeroToggle(
+                                      key: Key('filter-window-${window.name}'),
+                                      label: _windowLabel(window),
+                                      value: filter.windows.contains(window),
+                                      onChanged: (_) => _toggleWindow(window),
+                                    ),
+                                ]),
+                                [
                                   AeroToggle(
-                                    key: Key('filter-window-${window.name}'),
-                                    label: _windowLabel(window),
-                                    value: filter.windows.contains(window),
-                                    onChanged: (_) => _toggleWindow(window),
-                                  ),
-                                FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  child: AeroToggle(
                                     key: FilterSheet.customTimeKey,
                                     label: 'Custom range',
                                     icon: Icons.schedule,
                                     value: customOn,
                                     onChanged: _setCustomTime,
                                   ),
-                                ),
-                              ],
-                            ),
-                            if (customOn) ...[
-                              const SizedBox(height: 10),
-                              Row(
-                                children: [
+                                ],
+                                [
                                   AeroHardwareKey(
                                     key: FilterSheet.timeFromKey,
                                     icon: Icons.schedule,
                                     label: 'FROM',
-                                    active: startMinutes != null,
-                                    onPressed: () => _pickTime(start: true),
+                                    active: customOn && startMinutes != null,
+                                    onPressed: customOn
+                                        ? () => _pickTime(start: true)
+                                        : null,
                                   ),
-                                  const SizedBox(width: 8),
                                   AeroHardwareKey(
                                     key: FilterSheet.timeToKey,
                                     icon: Icons.update,
                                     label: 'TO',
-                                    active: endMinutes != null,
-                                    onPressed: () => _pickTime(start: false),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: AeroLcdDisplay(
-                                      key: FilterSheet.timeLcdKey,
-                                      label: 'RANGE',
-                                      value:
-                                          '${formatFilterMinutes(startMinutes)} - '
-                                          '${formatFilterMinutes(endMinutes)}',
-                                      glowColor: range == null
-                                          ? AsfColors.amberPeak
-                                          : AsfColors.phosphorEmerald,
-                                      valueFontSize: 18,
-                                    ),
+                                    active: customOn && endMinutes != null,
+                                    onPressed: customOn
+                                        ? () => _pickTime(start: false)
+                                        : null,
                                   ),
                                 ],
-                              ),
-                            ],
-                            const SizedBox(height: 16),
-                            sectionLabel('DATE'),
-                            const SizedBox(height: 8),
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 8,
-                              children: [
-                                for (final p in FilterDatePreset.values)
-                                  FittedBox(
-                                    fit: BoxFit.scaleDown,
-                                    child: AeroToggle(
-                                      key: FilterSheet.datePresetKey(p),
-                                      label: p.label,
-                                      icon: p == FilterDatePreset.custom
-                                          ? Icons.date_range
-                                          : null,
-                                      value: p == preset,
-                                      onChanged: (_) => _selectDatePreset(p),
-                                    ),
-                                  ),
                               ],
                             ),
-                            const SizedBox(height: 10),
-                            AeroLcdDisplay(
-                              key: FilterSheet.dateLcdKey,
-                              label: 'DATES',
-                              value: dateLabel,
-                              valueFontSize: 18,
+                            const SizedBox(height: FilterButtonGrid.gap),
+                            Opacity(
+                              key: FilterSheet.timeLcdDimKey,
+                              opacity: customOn ? 1 : FilterSheet.inertOpacity,
+                              child: AeroLcdDisplay(
+                                key: FilterSheet.timeLcdKey,
+                                label: 'RANGE',
+                                value:
+                                    '${formatFilterMinutes(startMinutes)} - '
+                                    '${formatFilterMinutes(endMinutes)}',
+                                glowColor: !customOn
+                                    ? AsfColors.textMuted
+                                    : range == null
+                                    ? AsfColors.amberPeak
+                                    : AsfColors.phosphorEmerald,
+                                valueFontSize: 18,
+                              ),
+                            ),
+                            const SizedBox(height: 16),
+                            Row(
+                              key: FilterSheet.dateTitleRowKey,
+                              children: [
+                                sectionLabel('DATE'),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: _DateLcd(
+                                    from: filter.fromDate,
+                                    to: filter.toDate,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            FilterButtonGrid(
+                              key: FilterSheet.dateGridKey,
+                              rows: FilterButtonGrid.chunk([
+                                for (final p in FilterDatePreset.values)
+                                  AeroToggle(
+                                    key: FilterSheet.datePresetKey(p),
+                                    label: p.label,
+                                    icon: p == FilterDatePreset.custom
+                                        ? Icons.date_range
+                                        : null,
+                                    value: p == preset,
+                                    onChanged: (_) => _selectDatePreset(p),
+                                  ),
+                              ]),
                             ),
                             const SizedBox(height: 12),
                             sectionLabel('MONTHS'),
                             const SizedBox(height: 8),
-                            _MonthGrid(
-                              selected: filter.months,
-                              onToggle: notifier.toggleMonth,
+                            FilterButtonGrid(
+                              key: FilterSheet.monthGridKey,
+                              rows: FilterButtonGrid.chunk([
+                                for (var month = 1; month <= 12; month++)
+                                  AeroToggle(
+                                    key: FilterSheet.monthKey(month),
+                                    label: _monthNames[month - 1],
+                                    value: filter.months.contains(month),
+                                    onChanged: (_) =>
+                                        notifier.toggleMonth(month),
+                                  ),
+                              ], columns: 3),
                             ),
                             const SizedBox(height: 12),
                             sectionLabel('DAYS'),
@@ -671,10 +712,9 @@ class _FilterSheetState extends ConsumerState<FilterSheet> {
                             sectionDivider(FilterSheet.dateDividerKey),
                             sectionLabel('SPOT TAGS'),
                             const SizedBox(height: 8),
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 8,
-                              children: [
+                            FilterButtonGrid(
+                              key: FilterSheet.tagGridKey,
+                              rows: FilterButtonGrid.chunk([
                                 for (final tag in SpotTag.presets)
                                   AeroToggle(
                                     key: Key('filter-tag-${tag.label}'),
@@ -683,7 +723,7 @@ class _FilterSheetState extends ConsumerState<FilterSheet> {
                                     onChanged: (_) =>
                                         notifier.toggleTag(tag.label),
                                   ),
-                              ],
+                              ]),
                             ),
                             const SizedBox(height: 20),
                             SizedBox(
@@ -710,59 +750,125 @@ class _FilterSheetState extends ConsumerState<FilterSheet> {
   }
 }
 
-/// Twelve month pills, Jan to Dec, three per row.
-class _MonthGrid extends StatelessWidget {
-  const _MonthGrid({required this.selected, required this.onToggle});
+/// Grid of pressable buttons in equal-width cells that fill the available
+/// width, with [gap] between cells and rows.
+///
+/// Every row stretches its cells to equal widths and to the height of its
+/// tallest cell; a row with fewer cells than the others (such as an odd last
+/// item) spans the full width. When a label needs more room than its cell
+/// offers, the whole grid scales down uniformly so labels never ellipsize or
+/// wrap and all cells keep the same size.
+class FilterButtonGrid extends StatelessWidget {
+  const FilterButtonGrid({super.key, required this.rows});
 
-  final Set<int> selected;
-  final ValueChanged<int> onToggle;
+  /// Rows of cells, top to bottom.
+  final List<List<Widget>> rows;
 
-  static const int _perRow = 3;
-  static const double _gap = 8;
+  /// Space between cells and between rows.
+  static const double gap = 8;
+
+  /// Splits [children] into rows of [columns] cells; the last row keeps the
+  /// remainder and therefore spans the full width.
+  static List<List<Widget>> chunk(List<Widget> children, {int columns = 2}) => [
+    for (var i = 0; i < children.length; i += columns)
+      children.sublist(
+        i,
+        i + columns > children.length ? children.length : i + columns,
+      ),
+  ];
 
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(
-      builder: (context, constraints) {
-        final cellWidth =
-            (constraints.maxWidth - _gap * (_perRow - 1)) / _perRow;
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (var row = 0; row < 12 ~/ _perRow; row++) ...[
-              if (row > 0) const SizedBox(height: _gap),
-              Row(
-                children: [
-                  for (var col = 0; col < _perRow; col++) ...[
-                    if (col > 0) const SizedBox(width: _gap),
-                    SizedBox(
-                      width: cellWidth,
-                      child: _month(row * _perRow + col + 1, cellWidth),
+      builder: (context, constraints) => FittedBox(
+        fit: BoxFit.scaleDown,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minWidth: constraints.maxWidth),
+          // At least as wide as the widest row needs at natural size: a row
+          // of n equal cells needs n times its widest cell.
+          child: IntrinsicWidth(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (var r = 0; r < rows.length; r++) ...[
+                  if (r > 0) const SizedBox(height: gap),
+                  IntrinsicHeight(
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (var c = 0; c < rows[r].length; c++) ...[
+                          if (c > 0) const SizedBox(width: gap),
+                          Expanded(child: rows[r][c]),
+                        ],
+                      ],
                     ),
-                  ],
+                  ),
                 ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Date range LCD of the DATE title row: `DD Mon YYYY - DD Mon YYYY`, or
+/// `DD.MM.YY - DD.MM.YY` when the long form does not fit, right-aligned and
+/// scaled down rather than wrapped.
+class _DateLcd extends StatelessWidget {
+  const _DateLcd({required this.from, required this.to});
+
+  final DateTime? from;
+  final DateTime? to;
+
+  static const double _fontSize = 16;
+
+  /// Bezel and well padding around the value of [AeroLcdDisplay].
+  static const double _chrome = 2 * (3 + 12);
+
+  @override
+  Widget build(BuildContext context) {
+    final scaler = MediaQuery.textScalerOf(context);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        String value;
+        if (from == null && to == null) {
+          value = 'ALL TIME';
+        } else {
+          value = '${formatFilterDay(from)} - ${formatFilterDay(to)}';
+          final painter = TextPainter(
+            text: TextSpan(
+              text: value,
+              style: const TextStyle(
+                fontFamily: asfMonoFamily,
+                fontSize: _fontSize,
+                fontWeight: FontWeight.w600,
+                fontFeatures: [FontFeature.tabularFigures()],
               ),
-            ],
-          ],
+            ),
+            textDirection: TextDirection.ltr,
+            textScaler: scaler,
+            maxLines: 1,
+          )..layout();
+          if (painter.width + _chrome > constraints.maxWidth) {
+            value =
+                '${formatFilterDayShort(from)} - ${formatFilterDayShort(to)}';
+          }
+          painter.dispose();
+        }
+        return Align(
+          alignment: AlignmentDirectional.centerEnd,
+          child: AeroLcdDisplay(
+            key: FilterSheet.dateLcdKey,
+            value: value,
+            valueFontSize: _fontSize,
+          ),
         );
       },
     );
   }
-
-  /// Pill filling its cell; scales down as a whole when the label needs more
-  /// room than the cell has.
-  Widget _month(int month, double cellWidth) => FittedBox(
-    fit: BoxFit.scaleDown,
-    child: ConstrainedBox(
-      constraints: BoxConstraints(minWidth: cellWidth),
-      child: AeroToggle(
-        key: FilterSheet.monthKey(month),
-        label: _monthNames[month - 1],
-        value: selected.contains(month),
-        onChanged: (_) => onToggle(month),
-      ),
-    ),
-  );
 }
 
 /// Recessed chrome grab bar at the top of the sheet.
