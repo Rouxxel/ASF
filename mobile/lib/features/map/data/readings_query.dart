@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:drift/drift.dart' as drift;
@@ -97,13 +98,71 @@ Future<List<PairedReading>> queryReadings(
   ];
 }
 
-/// Emits whenever rows of the readings table are written.
-final readingsChangedProvider = StreamProvider.autoDispose<void>((ref) {
-  final db = ref.watch(databaseProvider);
-  return db
-      .tableUpdates(drift.TableUpdateQuery.onTable(db.soundReadings))
-      .map((_) {});
-}, retry: (_, _) => null);
+/// Shortest time between two reloads caused by saved readings. A walk saves
+/// a reading every few seconds; this keeps bursts of writes cheap.
+///
+/// Tests can override it with [Duration.zero] to reload on every write.
+final readingsReloadIntervalProvider = Provider<Duration>(
+  (ref) => const Duration(seconds: 1),
+);
+
+/// Counts writes to the readings table, throttled by
+/// [readingsReloadIntervalProvider].
+///
+/// The value is a counter so that every change is a new value: Riverpod only
+/// notifies dependents when the value changes, so a `void` signal would only
+/// trigger the first reload.
+final readingsChangedProvider =
+    NotifierProvider.autoDispose<ReadingsChangedNotifier, int>(
+      ReadingsChangedNotifier.new,
+    );
+
+/// See [readingsChangedProvider].
+///
+/// The first write after a quiet period bumps the counter at once. Writes
+/// during the following interval are collapsed into one trailing bump when the
+/// interval ends, so the last write is never lost.
+class ReadingsChangedNotifier extends Notifier<int> {
+  Timer? _timer;
+  bool _pending = false;
+  Duration _interval = Duration.zero;
+
+  @override
+  int build() {
+    final db = ref.watch(databaseProvider);
+    _interval = ref.watch(readingsReloadIntervalProvider);
+    final sub = db
+        .tableUpdates(drift.TableUpdateQuery.onTable(db.soundReadings))
+        .listen((_) => _onWrite());
+    ref.onDispose(() {
+      sub.cancel();
+      _timer?.cancel();
+      _timer = null;
+      _pending = false;
+    });
+    return 0;
+  }
+
+  void _onWrite() {
+    if (_interval <= Duration.zero) {
+      state++;
+    } else if (_timer != null) {
+      _pending = true;
+    } else {
+      state++;
+      _timer = Timer(_interval, _onIntervalEnd);
+    }
+  }
+
+  void _onIntervalEnd() {
+    _timer = null;
+    if (_pending) {
+      _pending = false;
+      state++;
+      _timer = Timer(_interval, _onIntervalEnd);
+    }
+  }
+}
 
 /// Readings for the given bounds (see [queryReadings]); reloads when a reading
 /// is saved.
