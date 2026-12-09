@@ -65,11 +65,11 @@ Unlike standard map apps that only show static venues, Acoustic Spot Finder comb
 | Layer | Technology / Package | Responsibility |
 | :--- | :--- | :--- |
 | **UI & State** | Flutter (Dart), `material_ui` with a custom theme, `flutter_riverpod`, `go_router` | Reactive UI, screen navigation, scan state machines |
-| **2D Mapping** | `flutter_map`, `latlong2`, tile-cache packages, custom heatmap painters / `CircleLayer` | OpenStreetMap rendering and sound density visualization |
+| **2D Mapping** | `flutter_map`, `latlong2`, `flutter_map_cache`, custom heatmap painters / `CircleLayer` | OpenStreetMap rendering, offline tile reuse and sound density visualization |
 | **Sensors** | `geolocator`, `audio_streamer`, `sensors_plus`, `battery_plus` | GPS coordinates, ambient $\text{dB}$ stream, compass/motion, battery state |
 | **3D Capture** | Native Kotlin + ARCore SDK via `MethodChannel` / `EventChannel` | Camera pose tracking, depth/point cloud capture, `.glb` export |
 | **3D Viewer** | `webview_flutter` + bundled three.js viewer page | Rendering `.glb` models + 3D acoustic markers fully offline |
-| **Local Storage** | `drift` (SQLite) + `path_provider` | Structured queryable sound logs + local filesystem `.glb`/photo storage |
+| **Local Storage** | `drift` (SQLite) + `path_provider` + `shared_preferences` | Structured sound logs, local `.glb`/photo storage and settings persistence |
 
 ### 4.2. Local Database Schema (SQLite / Drift)
 * **`walk_sessions`**: `id`, `started_at`, `ended_at`, `distance_meters`, `avg_db`
@@ -80,8 +80,8 @@ Unlike standard map apps that only show static venues, Acoustic Spot Finder comb
 ---
 
 ## 5. Non-Functional Requirements & Guardrails
-* **Storage Budget:** Implement a storage manager screen showing disk usage by `.glb` scans, with one-tap deletion or mesh decimation if total scan storage exceeds a user-set threshold (default `1 GB`).
-* **Thermal & Battery Safety:** Pause background GPS/mic polling if battery drops below `15%`, and automatically finalize 3D scans at `60 seconds` to prevent thermal throttling.
+* **Storage Budget:** Implement a storage manager screen showing disk usage by `.glb` scans, photos, walk data and tile cache, with one-tap deletion and zip/CSV export. Warn when total scan storage exceeds a user-set threshold (default `1 GB`).
+* **Thermal, Battery & Motion Safety:** Pause background GPS/mic polling if battery drops below `15%`, pause walk logging at vehicle speed and resume after sustained walking speed, and automatically finalize 3D scans at `60 seconds` to prevent thermal throttling.
 * **Privacy by Default:** Zero network uploads in v1. Never store raw continuous audio recordings—only computed numerical $\text{dB}$ metrics.
 * **Device Compatibility Fallback:** If a phone lacks ARCore/depth support, gracefully disable the 3D mesh button and fall back to **Photo + 2D Acoustic Pin** mode so the app remains 100% functional.
 

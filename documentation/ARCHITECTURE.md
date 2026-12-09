@@ -61,7 +61,8 @@ mobile/
         widgets/                 # glass panel, gel button, LED readout, and the Aero components:
                                  #   aero_background, aero_top_bar, aero_orb_button (+ dock),
                                  #   aero_lcd_display, aero_slider, aero_toggle, aero_capacity_bar,
-                                 #   aero_hardware_key, aero_rotary_knob, aero_spectrum_visualizer
+                                 #   aero_hardware_key, aero_rotary_knob, aero_spectrum_visualizer,
+                                 #   aero_button_grid, aero_faceplate, aero_segmented_switch
       router/                    # go_router configuration
       db/                        # drift database, tables, DAOs, migrations
       services/                  # permissions, battery, file paths
@@ -137,9 +138,9 @@ erDiagram
     WALK_SESSIONS {
         int id PK
         datetime started_at
-        datetime ended_at
+        datetime ended_at "nullable"
         real distance_meters
-        real avg_db
+        real avg_db "nullable"
     }
     SOUND_READINGS {
         int id PK
@@ -156,15 +157,15 @@ erDiagram
     SPOTS {
         int id PK
         text title
-        text tag
-        text notes
+        text tag "nullable"
+        text notes "nullable"
         real latitude
         real longitude
-        real heading_deg
-        real db_avg
-        text photo_path
-        text glb_path
-        int glb_size_bytes
+        real heading_deg "nullable"
+        real db_avg "nullable"
+        text photo_path "nullable"
+        text glb_path "nullable"
+        int glb_size_bytes "nullable"
         datetime created_at
     }
     SPOT_3D_WAYPOINTS {

@@ -51,6 +51,7 @@ Exact versions are pinned by `mobile/pubspec.lock`. Use the latest versions comp
 | Navigation | `go_router` | Declarative routes, deep links to a spot |
 | Database | `drift`, `sqlite3_flutter_libs`, dev: `drift_dev`, `build_runner` | Typed, queryable local SQLite with migrations |
 | File storage | `path_provider` | App directory for photos and `.glb` files |
+| Settings persistence | `shared_preferences` | Calibration, visualizer mode, storage threshold and map palette settings |
 | Map | `flutter_map`, `latlong2` | OpenStreetMap rendering without an API key |
 | Tile caching | `flutter_map_cache` + `dio_cache_interceptor_file_store` (or equivalent) | FR-1.4 offline reuse of viewed tiles |
 | Heatmap | Custom `CustomPainter` layer / `CircleLayer` | Avoids an unmaintained heatmap package, keeps 60 FPS via aggregation |
@@ -75,7 +76,7 @@ A scan runs entirely on the phone. ARCore provides camera pose, tracked feature 
 
 - **v1 target:** accumulate a point cloud (feature points and, where available, depth-derived points) with per-point color and the 30-60 s walkthrough path, write it as a glTF/`.glb` (points primitive, optionally a coarse mesh), and store `(x, y, z, dB)` waypoints in the database.
 - **Quality expectation:** a recognizable sparse or medium-density point cloud. Photorealistic meshes or Gaussian splats need cloud processing and are out of scope (see FUTURE_FEATURES.md).
-- **Spike first:** milestone 3 starts with a time-boxed spike to prove capture and `.glb` export on a real device before dependent issues begin.
+- **Hardware validation still open:** capture and `.glb` export are implemented, but they still need to be proven on an ARCore-capable device before the scan pipeline can be considered field-verified.
 - **Fallback:** if the phone lacks ARCore or depth support, the 3D button is disabled and the app uses Photo + 2D pin mode.
 
 ## 5. Platform Configuration
