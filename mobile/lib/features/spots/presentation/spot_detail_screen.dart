@@ -22,9 +22,10 @@ import '../domain/spot_tag.dart';
 
 /// Shows one saved spot with edit and delete actions.
 ///
-/// Every element sits on a brushed gunmetal [AeroFaceplate] like the Walk
-/// deck: the photo (when there is one), the details with the full-width
-/// `AVG NOISE` LCD, and the `VIEW 3D` / `EDIT` / `DELETE` hardware keys.
+/// The whole spot sits on one brushed gunmetal [AeroFaceplate] like the Walk
+/// receiver head unit: the photo (when there is one), the tag, the time, the
+/// notes, the full-width `AVG NOISE` LCD and the `VIEW 3D` / `EDIT` /
+/// `DELETE` hardware keys. The title is shown only in the header bar.
 class SpotDetailScreen extends ConsumerWidget {
   const SpotDetailScreen({super.key, required this.id});
 
@@ -39,18 +40,8 @@ class SpotDetailScreen extends ConsumerWidget {
   /// Key of the `VIEW 3D` hardware key.
   static const Key view3dKey = ValueKey('spotDetail.view3d');
 
-  /// Key of the faceplate holding the photo.
-  static const Key photoFaceplateKey = ValueKey('spotDetail.photoFaceplate');
-
-  /// Key of the faceplate with the title, tag, time, notes and LCD.
-  static const Key detailsFaceplateKey = ValueKey(
-    'spotDetail.detailsFaceplate',
-  );
-
-  /// Key of the faceplate with the hardware keys.
-  static const Key actionsFaceplateKey = ValueKey(
-    'spotDetail.actionsFaceplate',
-  );
+  /// Key of the single faceplate holding the whole spot view.
+  static const Key faceplateKey = ValueKey('spotDetail.faceplate');
 
   /// Key of the `AVG NOISE` LCD.
   static const Key avgNoiseKey = ValueKey('spotDetail.avgNoise');
@@ -141,7 +132,12 @@ class _SpotDetailView extends ConsumerWidget {
 
   /// Widths at or above this, in landscape, use the two-column layout.
   static const double _wideBreakpoint = 560;
-  static const double _gap = 16;
+
+  /// Padding around the plate, as on the Walk receiver.
+  static const double _pagePadding = 12;
+
+  /// Vertical gap between the rows inside the plate (Walk deck spacing).
+  static const double _rowGap = 12;
 
   static String _two(int n) => n.toString().padLeft(2, '0');
 
@@ -191,10 +187,7 @@ class _SpotDetailView extends ConsumerWidget {
     final photoPath = spot.photoPath;
 
     final photo = photoPath != null && paths != null
-        ? AeroFaceplate(
-            key: SpotDetailScreen.photoFaceplateKey,
-            child: _ChromePhotoFrame(file: File(paths.toAbsolute(photoPath))),
-          )
+        ? _ChromePhotoFrame(file: File(paths.toAbsolute(photoPath)))
         : null;
     final details = _DetailCard(spot: spot, time: _formatTime(spot.createdAt));
     final actions = _Actions(
@@ -204,6 +197,15 @@ class _SpotDetailView extends ConsumerWidget {
       onEdit: () => _edit(context, ref),
       onDelete: () => _delete(context, ref),
     );
+    // Everything below the photo: tag, time, notes, LCD, then the keys.
+    final info = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        details,
+        const SizedBox(height: _rowGap),
+        actions,
+      ],
+    );
 
     return _Shell(
       title: spot.title,
@@ -212,41 +214,34 @@ class _SpotDetailView extends ConsumerWidget {
           final wide =
               constraints.maxWidth > constraints.maxHeight &&
               constraints.maxWidth >= _wideBreakpoint;
-          if (!wide) {
-            return SingleChildScrollView(
-              padding: const EdgeInsets.all(_gap),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (photo != null) ...[photo, const SizedBox(height: _gap)],
-                  details,
-                  const SizedBox(height: _gap),
-                  actions,
-                ],
-              ),
-            );
-          }
-          // With a photo: photo on the left, details and actions on the
-          // right. Without: details on the left, actions on the right.
-          final left = photo ?? details;
-          final right = [
-            if (photo != null) ...[details, const SizedBox(height: _gap)],
-            actions,
-          ];
-          return SingleChildScrollView(
-            padding: const EdgeInsets.all(_gap),
-            child: Row(
+          final Widget content;
+          if (photo == null) {
+            content = info;
+          } else if (wide) {
+            // Landscape: the photo is the left column inside the plate.
+            content = Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Expanded(child: left),
-                const SizedBox(width: _gap),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: right,
-                  ),
-                ),
+                Expanded(child: photo),
+                const SizedBox(width: _rowGap),
+                Expanded(child: info),
               ],
+            );
+          } else {
+            content = Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                photo,
+                const SizedBox(height: _rowGap),
+                info,
+              ],
+            );
+          }
+          return SingleChildScrollView(
+            padding: const EdgeInsets.all(_pagePadding),
+            child: AeroFaceplate(
+              key: SpotDetailScreen.faceplateKey,
+              child: content,
             ),
           );
         },
@@ -255,8 +250,9 @@ class _SpotDetailView extends ConsumerWidget {
   }
 }
 
-/// Faceplate with the title, the tag (only when it differs from the title),
-/// the time, the notes in a recessed well and the full-width `AVG NOISE` LCD.
+/// Tag (only when it differs from the title), time, notes in a recessed
+/// well and the full-width `AVG NOISE` LCD. The title itself is not repeated
+/// here: the header bar shows it.
 class _DetailCard extends StatelessWidget {
   const _DetailCard({required this.spot, required this.time});
 
@@ -274,52 +270,40 @@ class _DetailCard extends StatelessWidget {
     final notes = spot.notes?.trim() ?? '';
     final tag = spot.tag;
     final dbAvg = spot.dbAvg;
-    return AeroFaceplate(
-      key: SpotDetailScreen.detailsFaceplateKey,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            spot.title,
-            style: Theme.of(context).textTheme.titleLarge?.copyWith(
-              color: AsfColors.textPrimary,
-              shadows: AsfShadows.text,
-            ),
+    const gap = _SpotDetailView._rowGap;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (showsTag(spot.title, tag)) ...[
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: _TagLabel(tag!.label),
           ),
-          if (showsTag(spot.title, tag)) ...[
-            const SizedBox(height: 8),
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: _TagLabel(tag!.label),
-            ),
-          ],
-          const SizedBox(height: 8),
-          Text(
-            time,
-            maxLines: 1,
-            softWrap: false,
-            overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.labelMedium?.copyWith(
-              color: AsfColors.textMuted,
-              shadows: AsfShadows.text,
-            ),
-          ),
-          if (notes.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            _NotesWell(notes),
-          ],
-          if (dbAvg != null) ...[
-            const SizedBox(height: 12),
-            AeroLcdDisplay(
-              key: SpotDetailScreen.avgNoiseKey,
-              label: 'AVG NOISE',
-              value: dbAvg.toStringAsFixed(1),
-              unit: 'dB',
-              glowColor: DbColorScale.colorFor(dbAvg),
-            ),
-          ],
+          const SizedBox(height: gap),
         ],
-      ),
+        Text(
+          time,
+          maxLines: 1,
+          softWrap: false,
+          overflow: TextOverflow.ellipsis,
+          style: Theme.of(context).textTheme.labelMedium
+              ?.copyWith(color: AsfColors.textMuted, shadows: AsfShadows.text),
+        ),
+        if (notes.isNotEmpty) ...[
+          const SizedBox(height: gap),
+          _NotesWell(notes),
+        ],
+        if (dbAvg != null) ...[
+          const SizedBox(height: gap),
+          AeroLcdDisplay(
+            key: SpotDetailScreen.avgNoiseKey,
+            label: 'AVG NOISE',
+            value: dbAvg.toStringAsFixed(1),
+            unit: 'dB',
+            glowColor: DbColorScale.colorFor(dbAvg),
+          ),
+        ],
+      ],
     );
   }
 }
@@ -452,8 +436,8 @@ class _ChromePhotoFrame extends StatelessWidget {
   }
 }
 
-/// Faceplate with hardware keys like the Walk deck: `VIEW 3D` (only with a
-/// scan) across the full width, then `EDIT` and `DELETE` as equal cells.
+/// Hardware keys like the Walk deck: `VIEW 3D` (only with a scan) across the
+/// full width, then `EDIT` and `DELETE` as equal cells.
 class _Actions extends StatelessWidget {
   const _Actions({
     required this.onView3d,
@@ -468,35 +452,32 @@ class _Actions extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final view3d = onView3d;
-    return AeroFaceplate(
-      key: SpotDetailScreen.actionsFaceplateKey,
-      child: AeroButtonGrid(
-        rows: [
-          if (view3d != null)
-            [
-              AeroHardwareKey(
-                key: SpotDetailScreen.view3dKey,
-                icon: Icons.view_in_ar,
-                label: 'VIEW 3D',
-                onPressed: view3d,
-              ),
-            ],
+    return AeroButtonGrid(
+      rows: [
+        if (view3d != null)
           [
             AeroHardwareKey(
-              key: SpotDetailScreen.editKey,
-              icon: Icons.edit,
-              label: 'EDIT',
-              onPressed: onEdit,
-            ),
-            AeroHardwareKey(
-              key: SpotDetailScreen.deleteKey,
-              icon: Icons.delete,
-              label: 'DELETE',
-              onPressed: onDelete,
+              key: SpotDetailScreen.view3dKey,
+              icon: Icons.view_in_ar,
+              label: 'VIEW 3D',
+              onPressed: view3d,
             ),
           ],
+        [
+          AeroHardwareKey(
+            key: SpotDetailScreen.editKey,
+            icon: Icons.edit,
+            label: 'EDIT',
+            onPressed: onEdit,
+          ),
+          AeroHardwareKey(
+            key: SpotDetailScreen.deleteKey,
+            icon: Icons.delete,
+            label: 'DELETE',
+            onPressed: onDelete,
+          ),
         ],
-      ),
+      ],
     );
   }
 }
