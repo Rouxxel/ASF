@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,6 +9,7 @@ import 'package:mobile/core/db/app_database.dart' as db;
 import 'package:mobile/core/services/app_paths.dart';
 import 'package:mobile/core/theme/asf_theme.dart';
 import 'package:mobile/core/theme/motion.dart';
+import 'package:mobile/core/theme/tokens.dart';
 import 'package:mobile/core/theme/widgets/aero_faceplate.dart';
 import 'package:mobile/core/theme/widgets/aero_hardware_key.dart';
 import 'package:mobile/core/theme/widgets/aero_lcd_display.dart';
@@ -552,5 +554,165 @@ void main() {
         expect(tester.takeException(), isNull);
       });
     }
+  }
+
+  /// Writes a solid [width] x [height] PNG under the temp documents
+  /// directory and returns its stored relative path.
+  Future<String> writePng(
+    WidgetTester tester,
+    String name,
+    int width,
+    int height,
+  ) async {
+    final relative = 'photos/$name';
+    await tester.runAsync(() async {
+      final recorder = ui.PictureRecorder();
+      Canvas(recorder).drawRect(
+        Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble()),
+        Paint()..color = AsfColors.crimsonPulse,
+      );
+      final image = await recorder.endRecording().toImage(width, height);
+      final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+      image.dispose();
+      final file = File('${tmp.path}/$relative');
+      await file.create(recursive: true);
+      await file.writeAsBytes(bytes!.buffer.asUint8List());
+    });
+    return relative;
+  }
+
+  Finder photoFrame() => find.byKey(SpotDetailScreen.photoFrameKey);
+
+  Finder decodedPhoto() =>
+      find.descendant(of: photoFrame(), matching: find.byType(RawImage));
+
+  Finder placeholder() => find.descendant(
+    of: photoFrame(),
+    matching: find.byKey(SpotDetailScreen.photoPlaceholderKey),
+  );
+
+  /// Lets real IO run until the spot (and so the photo frame) has loaded.
+  Future<void> waitForFrame(WidgetTester tester) async {
+    for (var i = 0; i < 100; i++) {
+      if (photoFrame().evaluate().isNotEmpty) return;
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump();
+    }
+    fail('The photo frame never appeared');
+  }
+
+  /// Lets real file IO and image decoding run until the photo shows.
+  Future<void> waitForPhoto(WidgetTester tester) async {
+    for (var i = 0; i < 100; i++) {
+      if (decodedPhoto().evaluate().isNotEmpty &&
+          tester.widget<RawImage>(decodedPhoto()).image != null) {
+        return;
+      }
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump();
+    }
+    fail('The photo never decoded');
+  }
+
+  /// Width the photo frame should span: the plate content width in
+  /// portrait, the left column in the wide layout (12 px column gap).
+  double expectedFrameWidth(WidgetTester tester, {required bool wide}) {
+    final plate = tester.getRect(find.byKey(SpotDetailScreen.faceplateKey));
+    // AeroFaceplate pads its content by 16 on each side.
+    final content = plate.width - 32;
+    return wide ? (content - 12) / 2 : content;
+  }
+
+  /// Checks the frame spans [expectedFrameWidth] and its content (inside
+  /// the 3 px bezel) has [aspectRatio] (width / height).
+  void expectFrame(
+    WidgetTester tester, {
+    required bool wide,
+    required double aspectRatio,
+  }) {
+    final plate = tester.getRect(find.byKey(SpotDetailScreen.faceplateKey));
+    final frame = tester.getRect(photoFrame());
+    expect(frame.left, moreOrLessEquals(plate.left + 16));
+    expect(
+      frame.width,
+      moreOrLessEquals(expectedFrameWidth(tester, wide: wide)),
+    );
+    expect(
+      (frame.width - 6) / (frame.height - 6),
+      moreOrLessEquals(aspectRatio, epsilon: 0.02),
+    );
+  }
+
+  for (final (size, wide) in const [
+    (Size(320, 640), false),
+    (Size(640, 320), true),
+  ]) {
+    final label = '${size.width.toInt()}x${size.height.toInt()}';
+    for (final (name, w, h) in const [
+      ('landscape.png', 400, 300),
+      ('portrait.png', 300, 400),
+    ]) {
+      testWidgets('a $w x $h photo is shown uncropped at full width at '
+          '$label with 1.3x text', (tester) async {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final path = await writePng(tester, name, w, h);
+        final saved = (await tester.runAsync(
+          () => repo.create(spot(photo: path)),
+        ))!;
+        await pump(tester, '${saved.id}', textScale: 1.3);
+        await waitForFrame(tester);
+
+        // A 4:3 placeholder holds the space until the image has decoded.
+        expect(placeholder(), findsOneWidget);
+        expect(find.byIcon(Icons.photo_camera), findsOneWidget);
+        expectFrame(tester, wide: wide, aspectRatio: 4 / 3);
+
+        await waitForPhoto(tester);
+        expect(placeholder(), findsNothing);
+        expectFrame(tester, wide: wide, aspectRatio: w / h);
+        final image = tester.widget<Image>(
+          find.descendant(of: photoFrame(), matching: find.byType(Image)),
+        );
+        expect(image.fit, BoxFit.fitWidth);
+
+        // Decoded at the displayed width.
+        final frame = tester.getRect(photoFrame());
+        final decoded = tester.widget<RawImage>(decodedPhoto()).image!;
+        expect(decoded.width, (frame.width - 6).round().clamp(0, w));
+        expect(inPlate(photoFrame()), findsOneWidget);
+
+        await tester.ensureVisible(find.byKey(SpotDetailScreen.deleteKey));
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+      });
+    }
+
+    testWidgets('a missing photo file shows a 4:3 "Photo unavailable" '
+        'placeholder at full width at $label with 1.3x text', (tester) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final saved = (await tester.runAsync(
+        () => repo.create(spot(photo: 'photos/missing.jpg')),
+      ))!;
+      await pump(tester, '${saved.id}', textScale: 1.3);
+      await settle(tester, photo: true);
+
+      expect(
+        find.descendant(
+          of: placeholder(),
+          matching: find.text('Photo unavailable'),
+        ),
+        findsOneWidget,
+      );
+      expectFrame(tester, wide: wide, aspectRatio: 4 / 3);
+      expect(tester.takeException(), isNull);
+    });
   }
 }

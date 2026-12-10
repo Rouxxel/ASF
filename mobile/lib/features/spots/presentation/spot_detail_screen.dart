@@ -43,6 +43,14 @@ class SpotDetailScreen extends ConsumerWidget {
   /// Key of the single faceplate holding the whole spot view.
   static const Key faceplateKey = ValueKey('spotDetail.faceplate');
 
+  /// Key of the chrome photo frame.
+  static const Key photoFrameKey = ValueKey('spotDetail.photoFrame');
+
+  /// Key of the 4:3 photo placeholder (before decode or for a missing file).
+  static const Key photoPlaceholderKey = ValueKey(
+    'spotDetail.photoPlaceholder',
+  );
+
   /// Key of the `AVG NOISE` LCD.
   static const Key avgNoiseKey = ValueKey('spotDetail.avgNoise');
 
@@ -389,49 +397,88 @@ class _NotesWell extends StatelessWidget {
   }
 }
 
-/// Spot photo inside a liquid-chrome bezel.
+/// Spot photo inside a liquid-chrome bezel, uncropped.
+///
+/// The frame spans the full available width and its height follows the
+/// photo's own aspect ratio. The image decodes at the displayed width x
+/// device pixel ratio; until the first frame (and for a missing file) a 4:3
+/// placeholder holds the space.
 class _ChromePhotoFrame extends StatelessWidget {
   const _ChromePhotoFrame({required this.file});
 
   final File file;
 
-  static const double _height = 220;
+  static const double _bezel = 3;
+  static const double _placeholderAspectRatio = 4 / 3;
   static const _outerRadius = BorderRadius.all(Radius.circular(12));
   static const _innerRadius = BorderRadius.all(Radius.circular(9));
 
   @override
   Widget build(BuildContext context) {
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: AsfGradients.liquidChrome,
-        borderRadius: _outerRadius,
-        border: Border.all(color: AsfColors.chromeLight),
-        boxShadow: AsfShadows.depth,
+    const loading = AspectRatio(
+      key: SpotDetailScreen.photoPlaceholderKey,
+      aspectRatio: _placeholderAspectRatio,
+      child: ColoredBox(
+        color: AsfColors.obsidianVoid,
+        child: Center(
+          child: Icon(Icons.photo_camera, color: AsfColors.textMuted),
+        ),
       ),
-      child: Padding(
-        padding: const EdgeInsets.all(3),
-        child: ClipRRect(
-          borderRadius: _innerRadius,
-          child: ColoredBox(
-            color: AsfColors.obsidianVoid,
-            child: Image.file(
-              file,
-              height: _height,
-              width: double.infinity,
-              fit: BoxFit.cover,
-              errorBuilder: (_, _, _) => const SizedBox(
-                height: _height,
-                child: Center(
-                  child: Text(
-                    'Photo unavailable',
-                    style: TextStyle(color: AsfColors.textMuted),
-                  ),
+    );
+    const unavailable = AspectRatio(
+      key: SpotDetailScreen.photoPlaceholderKey,
+      aspectRatio: _placeholderAspectRatio,
+      child: ColoredBox(
+        color: AsfColors.obsidianVoid,
+        child: Center(
+          child: Text(
+            'Photo unavailable',
+            style: TextStyle(color: AsfColors.textMuted),
+          ),
+        ),
+      ),
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        final imageWidth = width - 2 * _bezel;
+        final pixelRatio = MediaQuery.devicePixelRatioOf(context);
+        final cacheWidth = (imageWidth * pixelRatio).round();
+        return Semantics(
+          image: true,
+          label: 'Spot photo',
+          child: SizedBox(
+            width: width,
+            child: DecoratedBox(
+              key: SpotDetailScreen.photoFrameKey,
+              decoration: BoxDecoration(
+                gradient: AsfGradients.liquidChrome,
+                borderRadius: _outerRadius,
+                border: Border.all(color: AsfColors.chromeLight),
+                boxShadow: AsfShadows.depth,
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(_bezel),
+                child: ClipRRect(
+                  borderRadius: _innerRadius,
+                  child: cacheWidth <= 0
+                      ? loading
+                      : Image.file(
+                          file,
+                          width: imageWidth,
+                          fit: BoxFit.fitWidth,
+                          cacheWidth: cacheWidth,
+                          excludeFromSemantics: true,
+                          frameBuilder: (_, child, frame, syncLoaded) =>
+                              frame == null && !syncLoaded ? loading : child,
+                          errorBuilder: (_, _, _) => unavailable,
+                        ),
                 ),
               ),
             ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }
