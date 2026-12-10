@@ -8,8 +8,12 @@ import 'package:mobile/core/db/app_database.dart' as db;
 import 'package:mobile/core/services/app_paths.dart';
 import 'package:mobile/core/theme/asf_theme.dart';
 import 'package:mobile/core/theme/motion.dart';
+import 'package:mobile/core/theme/widgets/aero_faceplate.dart';
+import 'package:mobile/core/theme/widgets/aero_hardware_key.dart';
 import 'package:mobile/core/theme/widgets/aero_lcd_display.dart';
 import 'package:mobile/core/theme/widgets/aero_top_bar.dart';
+import 'package:mobile/core/theme/widgets/gel_button.dart';
+import 'package:mobile/core/theme/widgets/glass_panel.dart';
 import 'package:mobile/features/spots/data/spot_providers.dart';
 import 'package:mobile/features/spots/data/spot_repository.dart';
 import 'package:mobile/features/spots/domain/spot.dart';
@@ -32,10 +36,16 @@ void main() {
     await tmp.delete(recursive: true);
   });
 
-  Spot spot({String? glb, String? photo}) => Spot(
-    title: 'Quiet corner',
-    tag: SpotTag.study,
-    notes: 'Near the window',
+  Spot spot({
+    String? glb,
+    String? photo,
+    String title = 'Quiet corner',
+    SpotTag? tag = SpotTag.study,
+    String? notes = 'Near the window',
+  }) => Spot(
+    title: title,
+    tag: tag,
+    notes: notes,
     latitude: 1,
     longitude: 2,
     dbAvg: 41.2,
@@ -118,8 +128,9 @@ void main() {
     expect(find.text('41.2'), findsOneWidget);
     expect(find.bySemanticsLabel('AVG NOISE 41.2 dB'), findsOneWidget);
     expect(find.byType(AeroLcdDisplay), findsOneWidget);
-    expect(find.text('Study'), findsOneWidget);
-    expect(find.text('View 3D'), findsNothing);
+    expect(find.text('STUDY'), findsOneWidget);
+    expect(find.text('VIEW 3D'), findsNothing);
+    expect(find.byKey(SpotDetailScreen.view3dKey), findsNothing);
   });
 
   testWidgets('shows View 3D and opens the viewer when a GLB exists', (
@@ -131,8 +142,8 @@ void main() {
     final visited = <String>[];
     await pump(tester, '${saved.id}', visited: visited);
     await settle(tester);
-    expect(find.text('View 3D'), findsOneWidget);
-    await tester.tap(find.text('View 3D'));
+    expect(find.text('VIEW 3D'), findsOneWidget);
+    await tester.tap(find.byKey(SpotDetailScreen.view3dKey));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
     expect(find.text('viewer page'), findsOneWidget);
@@ -224,6 +235,189 @@ void main() {
     expect(find.text('SPOT'), findsOneWidget);
   });
 
+  Finder inFaceplate(Key faceplate, Finder matching) =>
+      find.descendant(of: find.byKey(faceplate), matching: matching);
+
+  testWidgets('puts photo, details and actions on faceplates', (tester) async {
+    tester.view.physicalSize = const Size(400, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final saved = (await tester.runAsync(
+      () => repo.create(spot(glb: 'models/a.glb', photo: 'photos/a.jpg')),
+    ))!;
+    await pump(tester, '${saved.id}');
+    await settle(tester);
+
+    expect(find.byType(AeroFaceplate), findsNWidgets(3));
+    for (final key in const [
+      SpotDetailScreen.photoFaceplateKey,
+      SpotDetailScreen.detailsFaceplateKey,
+      SpotDetailScreen.actionsFaceplateKey,
+    ]) {
+      expect(
+        find.ancestor(
+          of: find.byKey(key),
+          matching: find.byType(AeroFaceplate),
+        ),
+        findsNothing,
+        reason: 'faceplates are not nested',
+      );
+      expect(tester.widget(find.byKey(key)), isA<AeroFaceplate>());
+    }
+    const details = SpotDetailScreen.detailsFaceplateKey;
+    const actions = SpotDetailScreen.actionsFaceplateKey;
+    expect(
+      inFaceplate(
+        SpotDetailScreen.photoFaceplateKey,
+        find.text('Photo unavailable'),
+      ),
+      findsOneWidget,
+    );
+    expect(inFaceplate(details, find.text('Quiet corner')), findsOneWidget);
+    expect(inFaceplate(details, find.text('STUDY')), findsOneWidget);
+    expect(inFaceplate(details, find.text('2025-03-04 05:06')), findsOneWidget);
+    expect(
+      inFaceplate(
+        details,
+        find.descendant(
+          of: find.byKey(SpotDetailScreen.notesWellKey),
+          matching: find.text('Near the window'),
+        ),
+      ),
+      findsOneWidget,
+    );
+    expect(inFaceplate(details, find.byType(AeroLcdDisplay)), findsOneWidget);
+    expect(inFaceplate(details, find.byType(EditableText)), findsNothing);
+    for (final key in const [
+      SpotDetailScreen.view3dKey,
+      SpotDetailScreen.editKey,
+      SpotDetailScreen.deleteKey,
+    ]) {
+      expect(inFaceplate(actions, find.byKey(key)), findsOneWidget);
+    }
+
+    expect(find.byType(GlassPanel), findsNothing);
+    expect(find.byType(Chip), findsNothing);
+    expect(find.byType(GelButton), findsNothing);
+  });
+
+  testWidgets('stretches the AVG NOISE LCD to the faceplate content width', (
+    tester,
+  ) async {
+    for (final size in const [Size(320, 640), Size(640, 320)]) {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final saved = (await tester.runAsync(() => repo.create(spot())))!;
+      await pump(tester, '${saved.id}');
+      await settle(tester);
+
+      final plate = tester.getRect(
+        find.byKey(SpotDetailScreen.detailsFaceplateKey),
+      );
+      final lcd = tester.getRect(find.byKey(SpotDetailScreen.avgNoiseKey));
+      // AeroFaceplate pads its content by 16 on each side.
+      expect(lcd.width, moreOrLessEquals(plate.width - 32));
+      expect(lcd.left, moreOrLessEquals(plate.left + 16));
+    }
+  });
+
+  testWidgets('omits the LCD without an average level', (tester) async {
+    final saved = (await tester.runAsync(
+      () => repo.create(
+        Spot(
+          title: 'No level',
+          latitude: 1,
+          longitude: 2,
+          createdAt: DateTime(2025, 3, 4, 5, 6),
+        ),
+      ),
+    ))!;
+    await pump(tester, '${saved.id}');
+    await settle(tester);
+    expect(find.byType(AeroLcdDisplay), findsNothing);
+    expect(find.byKey(SpotDetailScreen.tagLabelKey), findsNothing);
+    expect(find.byKey(SpotDetailScreen.notesWellKey), findsNothing);
+    expect(find.byKey(SpotDetailScreen.editKey), findsOneWidget);
+  });
+
+  testWidgets('hides the tag when it repeats the title', (tester) async {
+    final saved = (await tester.runAsync(
+      () => repo.create(spot(title: 'outdoors ', tag: SpotTag.outdoors)),
+    ))!;
+    await pump(tester, '${saved.id}');
+    await settle(tester);
+    expect(find.byKey(SpotDetailScreen.tagLabelKey), findsNothing);
+    final body = find.byKey(SpotDetailScreen.detailsFaceplateKey);
+    expect(
+      find.descendant(
+        of: body,
+        matching: find.textContaining(RegExp('outdoors', caseSensitive: false)),
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('shows a different tag as an uppercase label next to the title', (
+    tester,
+  ) async {
+    final saved = (await tester.runAsync(
+      () => repo.create(spot(title: 'Bench', tag: SpotTag.outdoors)),
+    ))!;
+    await pump(tester, '${saved.id}');
+    await settle(tester);
+    expect(find.text('Bench'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(SpotDetailScreen.tagLabelKey),
+        matching: find.text('OUTDOORS'),
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Outdoors'), findsNothing);
+  });
+
+  testWidgets('actions are hardware keys with equal EDIT and DELETE cells', (
+    tester,
+  ) async {
+    final saved = (await tester.runAsync(
+      () => repo.create(spot(glb: 'models/a.glb')),
+    ))!;
+    await pump(tester, '${saved.id}');
+    await settle(tester);
+
+    final labels = {
+      SpotDetailScreen.view3dKey: 'VIEW 3D',
+      SpotDetailScreen.editKey: 'EDIT',
+      SpotDetailScreen.deleteKey: 'DELETE',
+    };
+    for (final MapEntry(:key, :value) in labels.entries) {
+      final widget = tester.widget(find.byKey(key));
+      expect(widget, isA<AeroHardwareKey>());
+      expect((widget as AeroHardwareKey).label, value);
+    }
+    final view3d = tester.getRect(find.byKey(SpotDetailScreen.view3dKey));
+    final edit = tester.getRect(find.byKey(SpotDetailScreen.editKey));
+    final delete = tester.getRect(find.byKey(SpotDetailScreen.deleteKey));
+    expect(edit.size.width, moreOrLessEquals(delete.size.width));
+    expect(edit.size.height, moreOrLessEquals(delete.size.height));
+    expect(edit.top, moreOrLessEquals(delete.top));
+    expect(edit.right, lessThan(delete.left));
+    expect(view3d.bottom, lessThanOrEqualTo(edit.top));
+    expect(view3d.left, moreOrLessEquals(edit.left));
+    expect(view3d.right, moreOrLessEquals(delete.right));
+
+    await tester.tap(find.byKey(SpotDetailScreen.editKey));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('Edit spot'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pump(const Duration(milliseconds: 500));
+
+    await tester.tap(find.byKey(SpotDetailScreen.deleteKey));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('Delete spot?'), findsOneWidget);
+  });
+
   for (final size in const [Size(320, 640), Size(640, 320)]) {
     testWidgets('no overflow at ${size.width.toInt()}x${size.height.toInt()} '
         'with 1.3x text', (tester) async {
@@ -236,7 +430,7 @@ void main() {
       ))!;
       await pump(tester, '${saved.id}', textScale: 1.3);
       await settle(tester);
-      expect(find.text('View 3D'), findsOneWidget);
+      expect(find.text('VIEW 3D'), findsOneWidget);
       expect(find.text('41.2'), findsOneWidget);
       expect(find.text('Photo unavailable'), findsOneWidget);
       expect(tester.takeException(), isNull);
@@ -257,5 +451,50 @@ void main() {
       expect(find.text('Delete spot?'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
+  }
+
+  for (final size in const [Size(320, 640), Size(640, 320)]) {
+    for (var mask = 0; mask < 8; mask++) {
+      final withPhoto = mask & 1 != 0;
+      final withNotes = mask & 2 != 0;
+      final withScan = mask & 4 != 0;
+      testWidgets('no overflow at ${size.width.toInt()}x${size.height.toInt()} '
+          'with 1.3x text, photo: $withPhoto, notes: $withNotes, '
+          'scan: $withScan', (tester) async {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final saved = (await tester.runAsync(
+          () => repo.create(
+            spot(
+              glb: withScan ? 'models/a.glb' : null,
+              photo: withPhoto ? 'photos/missing.jpg' : null,
+              notes: withNotes
+                  ? 'A long note about the fan noise near the window '
+                        'that wraps over several lines.'
+                  : null,
+            ),
+          ),
+        ))!;
+        await pump(tester, '${saved.id}', textScale: 1.3);
+        await settle(tester);
+        expect(tester.takeException(), isNull);
+        expect(
+          find.byKey(SpotDetailScreen.photoFaceplateKey),
+          withPhoto ? findsOneWidget : findsNothing,
+        );
+        expect(
+          find.byKey(SpotDetailScreen.notesWellKey),
+          withNotes ? findsOneWidget : findsNothing,
+        );
+        expect(
+          find.byKey(SpotDetailScreen.view3dKey),
+          withScan ? findsOneWidget : findsNothing,
+        );
+        await tester.ensureVisible(find.byKey(SpotDetailScreen.deleteKey));
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+      });
+    }
   }
 }
