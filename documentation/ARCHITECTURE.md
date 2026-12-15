@@ -80,6 +80,7 @@ mobile/
   android/app/src/main/kotlin/com/rouxxel/asf/
     MainActivity.kt
     ar/                          # ARCore session, point cloud accumulation, GLB writer, channels
+    walknotification/            # foreground service + custom Aero notification for active walks
   assets/
     fonts/                       # Inter, JetBrains Mono (OFL)
     images/                      # processed brand mark, backgrounds, orb bases (see ASSETS.md)
@@ -100,7 +101,7 @@ documentation/
 | `core/router` | Route table and guards (permissions onboarding) | go_router |
 | `core/services` | Permission requests, battery level, file paths | plugins |
 | `sensing` | dB sampling with calibration offset, rolling-window Leq/min/max, PCM frames and FFT band levels, GPS stream, accuracy/speed gating, stationary anchoring, display smoothing, reading pairing | core/services, settings data |
-| `walk` | Session lifecycle (start, pause, resume, stop), periodic reading persistence, distance and avg dB, car-radio deck UI | sensing, core/db |
+| `walk` | Session lifecycle (start, pause, resume, stop), periodic reading persistence, distance and avg dB, car-radio deck UI, live walk notification sync | sensing, core/db, core/services |
 | `splash` | In-app intro animation before the first route | core/theme |
 | `map` | Tiles, heatmap/dots/blob layers, filters (max dB, time window or custom clock range, date range, months, weekdays/weekends, tags), spot markers | core/db, spots |
 | `spots` | Create/edit/delete spots, tags, photos, detail card | core/db, sensing |
@@ -265,11 +266,51 @@ flowchart LR
 - **Pause:** `PAUSE` keeps the session open and the sensors running for the live display, but saves no readings and stops the elapsed timer; `RESUME` continues the same session. Distance is computed from saved readings only.
 - **Spectrum:** PCM frames exist only in memory and are discarded after each FFT. Band levels are relative (display only) and are never stored.
 
+### 7.5 Live walk notification
+While a walk is active, a native Android foreground service shows an ongoing notification with the walk telemetry and transport keys, like a media player.
+
+```mermaid
+sequenceDiagram
+    participant W as Walk controller
+    participant N as Notification sync (Dart)
+    participant C as asf/walk_notification channel
+    participant S as WalkNotificationService (Kotlin)
+    participant U as User (notification shade)
+    W->>N: START (status running)
+    N->>N: request POST_NOTIFICATIONS once (Android 13+)
+    N->>C: start(snapshot)
+    C->>S: startForeground(location|microphone)
+    loop at most once per second while active
+        N->>C: update(snapshot)
+        C->>S: rebuild RemoteViews
+    end
+    U->>S: tap PAUSE / RESUME / STOP / body
+    S-->>N: actions event pause|resume|stop|open
+    N->>W: pause() / resume() / stop() / open Walk receiver
+    W->>N: idle after STOP
+    N->>C: stop()
+    C->>S: stopForeground + stopSelf
+```
+
+Channel contract (defined before implementation so both sides can be built in parallel):
+- `MethodChannel("asf/walk_notification")`:
+  - `start(snapshot) -> bool`: starts the foreground service and shows the notification; `false` when it could not start (Dart then keeps the geolocator foreground notification as a fallback).
+  - `update(snapshot)`: replaces the shown values; ignored when not started.
+  - `stop()`: removes the notification and stops the service; safe to call twice.
+- `EventChannel("asf/walk_notification/actions")`: emits `"pause"`, `"resume"`, `"stop"` (notification keys) and `"open"` (body tapped; the activity is brought to front and Dart navigates to `/walk`).
+- Snapshot map: `{status: "running" | "paused" | "pausedVehicle" | "pausedLowBattery", elapsedMs: int, leqDb: double?, nowDb: double?, saved: int, rejected: int}`. Null or non-finite dB is shown as `--`.
+
+Notes:
+- **Service:** `WalkNotificationService`, `foregroundServiceType="location|microphone"`, not exported, `START_NOT_STICKY`, stops itself when the task is removed. While it runs, the geolocator position stream is opened without its own foreground notification, so only one notification is shown.
+- **Look:** custom `RemoteViews` layouts (collapsed: status LED + TIME, LEQ, NOW; expanded: adds SAVED / REJECTED and the `PAUSE`/`RESUME` and `STOP` keys) on an obsidian background with the AESTHETIC.md palette mirrored in Android color resources. Readouts use the system monospace font (RemoteViews cannot load bundled fonts). The small icon is a monochrome vector of the brand microphone. Low-importance silent channel "Walk recording"; alert once; ongoing; colorized with `crimsonPulse`.
+- **Timing:** the time readout is computed from `elapsedMs` (frozen while paused); Dart pushes updates at most once per second and immediately on status changes.
+- **Permission:** `POST_NOTIFICATIONS` is requested once at walk START on Android 13+; denial never blocks the walk.
+
 ## 8. Cross-Cutting Concerns
 - **Theme:** all colors, gradients, blur and glow values come from `core/theme` tokens mapped from AESTHETIC.md. No hard-coded colors in feature code. Text must keep a 7:1 contrast ratio on its background. Every screen uses `AeroTopBar` instead of `AppBar`, and either the map or `AeroBackground` as its backdrop.
 - **Motion:** continuous animations go through `core/theme/motion.dart`, which disables them under reduced motion, in the background, and in tests.
 - **Orientation:** portrait and landscape are supported on every screen.
-- **Permissions:** requested just in time with a rationale screen. Denial degrades features and never crashes.
+- **Permissions:** requested just in time with a rationale screen. Denial degrades features and never crashes. Notifications (Android 13+) are optional and requested at the first walk START.
 - **Errors:** repositories return typed results. Sensor and channel failures surface as UI states.
 - **Battery / motion / thermal:** sensing pauses below 15% battery. A running walk pauses when accepted fixes exceed vehicle speed (about 8 m/s) and resumes after sustained walking speed. Scans auto-finalize at 60 s.
 - **Privacy:** only numeric dB metrics persist. No audio buffer outlives the rolling window or the current FFT frame.

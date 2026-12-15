@@ -83,6 +83,7 @@ Unlike standard map apps that only show static venues, Acoustic Spot Finder comb
 * **Storage Budget:** Implement a storage manager screen showing disk usage by `.glb` scans, photos, walk data and tile cache, with one-tap deletion and zip/CSV export. Warn when total scan storage exceeds a user-set threshold (default `1 GB`).
 * **Thermal, Battery & Motion Safety:** Pause background GPS/mic polling if battery drops below `15%`, pause walk logging at vehicle speed and resume after sustained walking speed, and automatically finalize 3D scans at `60 seconds` to prevent thermal throttling.
 * **Privacy by Default:** Zero network uploads in v1. Never store raw continuous audio recordings—only computed numerical $\text{dB}$ metrics.
+* **Live Walk Notification:** While a walk is active, show an ongoing notification (Android) with session time, LEQ, NOW, saved and rejected counts and PAUSE/RESUME/STOP keys, styled in the app palette. Tapping it opens the Walk receiver. Notification permission is optional and asked at the first walk start.
 * **Device Compatibility Fallback:** If a phone lacks ARCore/depth support, gracefully disable the 3D mesh button and fall back to **Photo + 2D Acoustic Pin** mode so the app remains 100% functional.
 
 ---

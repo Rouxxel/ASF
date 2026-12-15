@@ -65,6 +65,7 @@ Exact versions are pinned by `mobile/pubspec.lock`. Use the latest versions comp
 | Data export | `archive` (MIT), `share_plus` (BSD-3-Clause) | Storage screen "Export data": CSV files (plus optional photos and scans) zipped in an isolate, then handed to the Android share sheet |
 | 3D viewer | `webview_flutter` plus the bundled three.js page in `mobile/assets/viewer/viewer.html` | Renders a local `.glb` offline with orbit/zoom. Android WebView is the embedded browser engine inside the app, not a remote web service. `flutter_3d_controller` was rejected because it broke Android builds |
 | 3D capture | Kotlin + ARCore SDK (`com.google.ar:core`) via `MethodChannel` / `EventChannel` | No Flutter package does what the PRD needs |
+| Walk notification | Kotlin foreground service + `androidx.core` `NotificationCompat` with custom `RemoteViews`, via `MethodChannel` / `EventChannel` | Flutter notification packages cannot draw a custom live layout with action keys; a native service also covers the location + microphone foreground-service types |
 | Fonts | Inter and JetBrains Mono (SIL OFL) bundled as assets | Offline, no runtime font download |
 | Splash and launcher icon | dev: `flutter_native_splash`, `flutter_launcher_icons` (both MIT) | Generate the Android splash (12+ and legacy) and launcher icons from the brand mark at build time |
 | Asset processing | Python 3 with OpenCV + Pillow, script in `mobile/tool/asset_pipeline/` | Cuts orb bases, removes baked label text, converts backgrounds to WebP. Run manually; outputs are committed |
@@ -81,7 +82,7 @@ A scan runs entirely on the phone. ARCore provides camera pose, tracked feature 
 
 ## 5. Platform Configuration
 - **Android package id:** `com.rouxxel.asf` (renamed from the template's `com.example.mobile`).
-- **Android permissions:** `RECORD_AUDIO`, `ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION`, `CAMERA`, `INTERNET`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_LOCATION`, `FOREGROUND_SERVICE_MICROPHONE`, `POST_NOTIFICATIONS`, and `WAKE_LOCK`.
+- **Android permissions:** `RECORD_AUDIO`, `ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION`, `CAMERA`, `INTERNET`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_LOCATION`, `FOREGROUND_SERVICE_MICROPHONE`, `POST_NOTIFICATIONS` (requested at the first walk START), and `WAKE_LOCK`. The walk notification service is declared with `foregroundServiceType="location|microphone"`.
 - **Manifest feature flags:** `com.google.ar.core` set to `optional` so the app installs on non-ARCore phones.
 - **OSM tile policy:** set a descriptive `userAgentPackageName`, cache tiles, and do not bulk-prefetch. The default OSM tile server is for light use only.
 
