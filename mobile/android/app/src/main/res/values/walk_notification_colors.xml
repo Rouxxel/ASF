@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Obsidian Aero palette (documentation/AESTHETIC.md) for the walk notification. -->
+<resources>
+    <color name="walk_notification_obsidian_void">#FF070709</color>
+    <color name="walk_notification_blood_lacquer">#FF5C0A14</color>
+    <color name="walk_notification_crimson_pulse">#FFFF1E38</color>
+    <color name="walk_notification_phosphor_emerald">#FF00F078</color>
+    <color name="walk_notification_amber_peak">#FFFFB800</color>
+    <color name="walk_notification_chrome_light">#FF3A3F4B</color>
+    <color name="walk_notification_chrome_mid">#FF2B303A</color>
+    <color name="walk_notification_chrome_dark">#FF14161B</color>
+    <color name="walk_notification_text_primary">#FFF2F4F7</color>
+    <color name="walk_notification_text_muted">#FF9BA1AE</color>
+    <!-- dB band colors from DbBandColors (green = emerald, red = crimson). -->
+    <color name="walk_notification_band_yellow">#FFFFD60A</color>
+    <color name="walk_notification_band_orange">#FFFF8A00</color>
+</resources>

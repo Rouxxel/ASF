@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Brushed chrome hardware key with a crimson rim (STOP). -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <gradient
+        android:angle="270"
+        android:startColor="@color/walk_notification_chrome_light"
+        android:centerColor="@color/walk_notification_chrome_dark"
+        android:endColor="@color/walk_notification_blood_lacquer" />
+    <stroke
+        android:width="1dp"
+        android:color="@color/walk_notification_crimson_pulse" />
+    <corners android:radius="6dp" />
+</shape>
