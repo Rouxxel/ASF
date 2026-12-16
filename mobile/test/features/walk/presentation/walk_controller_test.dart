@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mobile/core/db/app_database.dart' as db;
@@ -14,6 +15,7 @@ import 'package:mobile/features/sensing/data/location_providers.dart';
 import 'package:mobile/features/sensing/data/location_service.dart';
 import 'package:mobile/features/sensing/data/motion_service.dart';
 import 'package:mobile/features/walk/data/reading_repository.dart';
+import 'package:mobile/features/walk/data/walk_notification_channel.dart';
 import 'package:mobile/features/walk/data/walk_providers.dart';
 import 'package:mobile/features/walk/data/walk_repository.dart';
 import 'package:mobile/features/walk/presentation/walk_controller.dart';
@@ -77,6 +79,43 @@ class FakeBattery implements BatteryService {
   Stream<int> get levelStream => controller.stream;
 }
 
+/// Grants microphone and location; answers notification requests with
+/// [notificationsGranted] and counts them.
+class NotificationPermissions implements PermissionService {
+  NotificationPermissions({this.notificationsGranted = false});
+
+  bool notificationsGranted;
+  int notificationRequests = 0;
+
+  @override
+  Future<bool> isGranted(AppPermission permission) async =>
+      permission != AppPermission.notifications || notificationsGranted;
+
+  @override
+  Future<bool> request(AppPermission permission) async {
+    if (permission != AppPermission.notifications) return true;
+    notificationRequests++;
+    return notificationsGranted;
+  }
+
+  @override
+  Future<bool> openSettings() async => true;
+}
+
+/// [LocationService] over a fixed stream that records whether it was opened.
+class RecordingLocationService extends LocationService {
+  RecordingLocationService(PermissionService permissions)
+    : super(source: FakeLocationSource(), permissions: permissions);
+
+  final StreamController<LocationFix> controller =
+      StreamController<LocationFix>.broadcast();
+  bool get listened => controller.hasListener;
+
+  @override
+  Future<LocationStreamResult> positions() async =>
+      LocationStreamResult.success(controller.stream);
+}
+
 class FakePermissions implements PermissionService {
   FakePermissions({this.granted = true});
 
@@ -102,11 +141,14 @@ void main() {
   late ProviderContainer container;
   late DateTime now;
   late double northM;
+  late FakeWalkNotificationChannel notifications;
 
   ProviderContainer makeContainer({
     bool permissionsGranted = true,
     AudioLevelSource? audioSource,
     WalkRepository? walkRepository,
+    PermissionService? permissions,
+    List<Override> extra = const [],
   }) {
     return ProviderContainer(
       overrides: [
@@ -117,10 +159,12 @@ void main() {
         locationSourceProvider.overrideWithValue(location),
         batteryServiceProvider.overrideWithValue(battery),
         permissionServiceProvider.overrideWithValue(
-          FakePermissions(granted: permissionsGranted),
+          permissions ?? FakePermissions(granted: permissionsGranted),
         ),
         walkClockProvider.overrideWithValue(() => now),
         motionServiceProvider.overrideWithValue(FakeMotionService()),
+        walkNotificationChannelProvider.overrideWithValue(notifications),
+        ...extra,
       ],
     );
   }
@@ -132,6 +176,7 @@ void main() {
     battery = FakeBattery();
     now = DateTime(2025, 3, 4, 10);
     northM = 0;
+    notifications = FakeWalkNotificationChannel(startResult: false);
     container = makeContainer();
   });
 
@@ -718,6 +763,128 @@ void main() {
       expect(read().status, WalkStatus.idle);
       expect(hanging.cancelRequested, isTrue);
       expect(walks.closes, 1);
+    });
+  });
+
+  group('live walk notification', () {
+    testWidgets('START asks for the notification permission once per run', (
+      tester,
+    ) async {
+      final permissions = NotificationPermissions();
+      container.dispose();
+      container = makeContainer(permissions: permissions);
+
+      await controller().start();
+      await tester.pump();
+      // Denied: the walk starts anyway.
+      expect(permissions.notificationRequests, 1);
+      expect(read().status, WalkStatus.running);
+
+      await tester.runAsync(() => controller().stop());
+      await controller().start();
+      await tester.pump();
+      // Not asked again in the same run after the denial.
+      expect(permissions.notificationRequests, 1);
+      expect(read().status, WalkStatus.running);
+      container.dispose();
+    });
+
+    testWidgets('START does not ask when notifications are granted', (
+      tester,
+    ) async {
+      final permissions = NotificationPermissions(notificationsGranted: true);
+      container.dispose();
+      container = makeContainer(permissions: permissions);
+
+      await controller().start();
+      await tester.pump();
+
+      expect(permissions.notificationRequests, 0);
+      expect(read().status, WalkStatus.running);
+      container.dispose();
+    });
+
+    testWidgets('START shows the notification with a running snapshot', (
+      tester,
+    ) async {
+      notifications.startResult = true;
+
+      await controller().start();
+      await tester.pump();
+
+      expect(notifications.started, [
+        const WalkNotificationSnapshot(
+          status: WalkNotificationStatus.running,
+          elapsed: Duration.zero,
+        ),
+      ]);
+      container.dispose();
+    });
+
+    Future<(RecordingLocationService, RecordingLocationService)> startWith(
+      WidgetTester tester, {
+      required bool notificationStarts,
+    }) async {
+      final permissions = FakePermissions();
+      final fallback = RecordingLocationService(permissions);
+      final quiet = RecordingLocationService(permissions);
+      notifications.startResult = notificationStarts;
+      container.dispose();
+      container = makeContainer(
+        extra: [
+          locationServiceProvider.overrideWithValue(fallback),
+          walkNotificationLocationServiceProvider.overrideWithValue(quiet),
+        ],
+      );
+      await controller().start();
+      await tester.pump();
+      expect(read().status, WalkStatus.running);
+      return (fallback, quiet);
+    }
+
+    testWidgets('a shown notification opens positions without the '
+        'geolocator notification', (tester) async {
+      final (fallback, quiet) = await startWith(
+        tester,
+        notificationStarts: true,
+      );
+
+      expect(quiet.listened, isTrue);
+      expect(fallback.listened, isFalse);
+      container.dispose();
+    });
+
+    testWidgets('a notification that cannot start keeps the geolocator '
+        'notification', (tester) async {
+      final (fallback, quiet) = await startWith(
+        tester,
+        notificationStarts: false,
+      );
+
+      expect(fallback.listened, isTrue);
+      expect(quiet.listened, isFalse);
+      container.dispose();
+    });
+
+    test('walk positions drop the geolocator notification only for the '
+        'device source', () {
+      final device = ProviderContainer();
+      addTearDown(device.dispose);
+      final fallback =
+          device.read(locationSourceProvider) as GeolocatorLocationSource;
+      final quiet = device.read(
+        walkNotificationLocationSourceProvider,
+      ) as GeolocatorLocationSource;
+      expect(fallback.foregroundNotification, isTrue);
+      expect(quiet.foregroundNotification, isFalse);
+      expect(quiet.distanceFilterMeters, fallback.distanceFilterMeters);
+
+      final fake = FakeLocationSource();
+      final faked = ProviderContainer(
+        overrides: [locationSourceProvider.overrideWithValue(fake)],
+      );
+      addTearDown(faked.dispose);
+      expect(faked.read(walkNotificationLocationSourceProvider), same(fake));
     });
   });
 }
