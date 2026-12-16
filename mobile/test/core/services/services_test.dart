@@ -78,6 +78,19 @@ void main() {
         isTrue,
       );
     });
+
+    test('notifications exist but are optional', () async {
+      expect(AppPermission.values, contains(AppPermission.notifications));
+      expect(requiredPermissions, {
+        AppPermission.microphone,
+        AppPermission.location,
+      });
+      expect(
+        await _granted({AppPermission.microphone, AppPermission.location}),
+        isTrue,
+      );
+      expect(await _granted({AppPermission.notifications}), isFalse);
+    });
   });
 
   group('batteryLevelProvider', () {
