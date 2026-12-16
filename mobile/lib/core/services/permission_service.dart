@@ -2,10 +2,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:permission_handler/permission_handler.dart' as ph;
 
 /// Runtime permissions the app may ask for.
-enum AppPermission { microphone, location, camera }
+enum AppPermission { microphone, location, camera, notifications }
 
 /// Permissions that must be granted before a walk can start.
 /// Camera is requested just in time by the photo and scan features.
+/// Notifications (Android 13+) are optional: requested at the first walk
+/// START, and denial never blocks a walk.
 const Set<AppPermission> requiredPermissions = {
   AppPermission.microphone,
   AppPermission.location,
@@ -30,6 +32,7 @@ class PermissionHandlerService implements PermissionService {
     AppPermission.microphone => ph.Permission.microphone,
     AppPermission.location => ph.Permission.locationWhenInUse,
     AppPermission.camera => ph.Permission.camera,
+    AppPermission.notifications => ph.Permission.notification,
   };
 
   @override
