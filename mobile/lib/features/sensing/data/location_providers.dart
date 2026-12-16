@@ -36,3 +36,28 @@ final screenLocationServiceProvider = Provider<LocationService>(
     permissions: ref.watch(permissionServiceProvider),
   ),
 );
+
+/// Source for a walk's position stream while the live walk notification is
+/// shown: the native notification service already keeps the app in the
+/// foreground (location and microphone types), so the device positions of
+/// [locationSourceProvider] are read without the geolocator notification.
+/// When the walk notification could not start, walks use
+/// [locationServiceProvider] with its notification instead. A fake
+/// overridden in [locationSourceProvider] is used as it is.
+final walkNotificationLocationSourceProvider = Provider<LocationSource>((ref) {
+  final source = ref.watch(locationSourceProvider);
+  return source is GeolocatorLocationSource
+      ? GeolocatorLocationSource(
+          distanceFilterMeters: source.distanceFilterMeters,
+          foregroundNotification: false,
+        )
+      : source;
+});
+
+/// [LocationService] over [walkNotificationLocationSourceProvider].
+final walkNotificationLocationServiceProvider = Provider<LocationService>(
+  (ref) => LocationService(
+    source: ref.watch(walkNotificationLocationSourceProvider),
+    permissions: ref.watch(permissionServiceProvider),
+  ),
+);

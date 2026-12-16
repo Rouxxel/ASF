@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/db/app_database.dart' as db;
 import '../../../core/services/battery_service.dart';
+import '../../../core/services/permission_service.dart';
 import '../../sensing/data/audio_level_service.dart';
 import '../../sensing/data/audio_providers.dart';
 import '../../sensing/data/location_providers.dart';
@@ -14,6 +15,7 @@ import '../../sensing/domain/paired_reading.dart';
 import '../../sensing/domain/reading_gate.dart';
 import '../../sensing/domain/rolling_db_window.dart';
 import '../data/walk_providers.dart';
+import 'walk_notification_sync.dart';
 
 /// Time between two logged readings.
 const Duration kLogInterval = Duration(seconds: 3);
@@ -189,6 +191,10 @@ class WalkController extends Notifier<WalkState> {
   bool _ticking = false;
   bool _lowBattery = false;
 
+  /// Set when the notification permission was denied in this app run, so
+  /// it is not asked again until the app restarts.
+  bool _notificationsDenied = false;
+
   @override
   WalkState build() {
     ref.onDispose(_cancelListeners);
@@ -210,6 +216,7 @@ class WalkController extends Notifier<WalkState> {
       _filter.reset();
       _lowBattery = false;
 
+      await _requestNotificationPermission();
       final audioResult = await audio.start();
       if (audioResult == AudioStartResult.permissionDenied) {
         return _fail(WalkError.permissionDenied);
@@ -218,7 +225,7 @@ class WalkController extends Notifier<WalkState> {
         return _fail(WalkError.microphoneUnavailable);
       }
 
-      final positions = await ref.read(locationServiceProvider).positions();
+      var positions = await ref.read(locationServiceProvider).positions();
       if (!positions.isSuccess) {
         _ignoreErrors(audio.stop());
         return _fail(
@@ -226,6 +233,18 @@ class WalkController extends Notifier<WalkState> {
               ? WalkError.permissionDenied
               : WalkError.locationUnavailable,
         );
+      }
+      // The stream above is not listened to yet. When the live walk
+      // notification is shown, its service keeps the app in the foreground,
+      // so the walk reads positions without the geolocator notification;
+      // otherwise that notification stays as the fallback. Each walk starts
+      // a fresh notification.
+      final notification = ref.read(walkNotificationStarterProvider)..reset();
+      if (await notification.show()) {
+        final quiet = await ref
+            .read(walkNotificationLocationServiceProvider)
+            .positions();
+        if (quiet.isSuccess) positions = quiet;
       }
 
       final startedAt = ref.read(walkClockProvider)();
@@ -323,6 +342,21 @@ class WalkController extends Notifier<WalkState> {
     final since = state.pausedAt;
     if (since == null) return state.pausedDuration;
     return state.pausedDuration + now.difference(since);
+  }
+
+  /// Asks for the optional notification permission when it is missing and
+  /// was not denied earlier in this app run. Never fails the walk.
+  Future<void> _requestNotificationPermission() async {
+    if (_notificationsDenied) return;
+    try {
+      final permissions = ref.read(permissionServiceProvider);
+      if (await permissions.isGranted(AppPermission.notifications)) return;
+      if (!await permissions.request(AppPermission.notifications)) {
+        _notificationsDenied = true;
+      }
+    } catch (_) {
+      _notificationsDenied = true;
+    }
   }
 
   void _fail(WalkError error) {
