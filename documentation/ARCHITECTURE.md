@@ -190,29 +190,61 @@ Notes:
 ## 7. Key Flows
 
 ### 7.1 Passive walk logging
+`WalkController` (`features/walk/presentation/walk_controller.dart`) owns a walk. Sensor streams only update the latest values; a 3 s timer decides what is saved.
+
 ```mermaid
 sequenceDiagram
     participant U as User
-    participant W as Walk notifier
-    participant S as Sensing service
-    participant R as Repository
+    participant W as Walk controller
+    participant A as Audio level service
+    participant G as GPS stream
+    participant F as Fix filter
+    participant N as Notification sync
+    participant R as Repositories
     participant DB as SQLite
-    U->>W: Start walk
-    W->>R: create session
-    loop every few seconds
-        S->>S: mic dB, rolling 3-5 s Leq/min/max
-        S->>S: GPS fix
-        alt accuracy <= 25 m, walking speed, battery >= 15%, not manually paused
-            S->>W: paired reading
-            W->>R: save reading
-            R->>DB: insert
-        else rejected, vehicle speed, low battery or paused
-            S->>W: skip / pause
+    U->>W: START
+    W->>W: ask for the notification permission (once per app run, optional)
+    W->>A: start microphone
+    W->>N: show live notification
+    Note over W,N: if it cannot be shown, the geolocator foreground notification is used instead
+    W->>R: create walk session
+    R->>DB: insert walk_sessions row
+    par sound
+        A-->>W: windowed Leq, min, max and instant NOW dB
+    and location
+        G-->>W: raw fix
+        W->>F: speed gate, then stationary filter
+        F-->>W: filtered fix, or rejected
+        alt running and accepted fix faster than 8 m/s
+            W->>W: pause for vehicle (filter reset)
+        else vehicle pause and 20 s of accepted fixes at or below 8 m/s
+            W->>W: back to running (filter reset)
+        end
+    and battery
+        W->>W: below 15 percent pauses for low battery, recovery resumes
+    end
+    loop every 3 s, only while running
+        alt latest fix rejected by the speed gate or accuracy worse than 25 m
+            W->>W: rejected + 1
+        else accurate filtered fix
+            W->>R: insert reading (position, accuracy, Leq, min, max, NOW)
+            R->>DB: insert sound_readings row
+            W->>W: saved + 1
         end
     end
-    U->>W: Stop walk
-    W->>R: close session (distance, avg dB)
+    W-->>N: status, saved and rejected changes
+    N->>N: push them at once, time ticks at most once per second
+    U->>W: PAUSE or RESUME (Walk receiver or notification keys)
+    U->>W: STOP (Walk receiver or notification key)
+    W->>A: stop microphone and cancel streams without waiting
+    W->>R: close session
+    R->>DB: distance and energy-average dB from the saved readings
+    N->>N: remove the notification
 ```
+
+- **Pauses:** a manual `PAUSE`, a vehicle pause and a low-battery pause keep the session open and the sensors running for the live display, but save nothing. Manual and vehicle pauses also freeze the walk time. `RESUME` while the battery is still low goes to the low-battery pause.
+- **Counters:** `saved` counts stored readings; `rejected` counts ticks whose latest fix was rejected by the speed gate or was less accurate than 25 m (`ReadingGate`). Both are shown on the Walk receiver and in the notification.
+- The GPS filter stages are described in 7.6.
 
 ### 7.2 3D Spot Bubble scan
 ```mermaid
@@ -305,6 +337,105 @@ Notes:
 - **Look:** custom `RemoteViews` layouts (collapsed: status LED + TIME, LEQ, NOW; expanded: adds SAVED / REJECTED and the `PAUSE`/`RESUME` and `STOP` keys) on an obsidian background with the AESTHETIC.md palette mirrored in Android color resources. Readouts use the system monospace font (RemoteViews cannot load bundled fonts). The small icon is a monochrome vector of the brand microphone. Low-importance silent channel "Walk recording"; alert once; ongoing; colorized with `crimsonPulse`.
 - **Timing:** the time readout is computed from `elapsedMs` (frozen while paused); Dart pushes updates at most once per second and immediately on status changes.
 - **Permission:** `POST_NOTIFICATIONS` is requested once at walk START on Android 13+; denial never blocks the walk.
+
+### 7.6 GPS fix filtering pipeline
+Every raw fix passes `FixFilter` (`features/sensing/domain/fix_filter.dart`): a `SpeedGate` followed by a `StationaryFilter`. The same classes serve walk logging and the live map marker with different speed limits.
+
+```mermaid
+flowchart TD
+    RAW["Raw GPS fix"] --> REF{"Reference fix exists?"}
+    REF -->|"no, first fix or after a reset"| ACC["Accepted, becomes the new reference"]
+    REF -->|yes| SG{"Distance minus both accuracy radii within max speed times elapsed time?"}
+    SG -->|yes| ACC
+    SG -->|"no, but more than 30 s since the reference"| ACC
+    SG -->|no| REJ["Rejected, remembered among the last 3 rejections"]
+    REJ --> REC{"3 consecutive rejections consistent with each other?"}
+    REC -->|"yes, recovery"| ACC
+    REC -->|no| DROP["Fix rejected"]
+    ACC --> STILL{"Device still, from the motion sensor?"}
+    STILL -->|no| PASS["Fix passes unchanged, anchor cleared"]
+    STILL -->|"yes, within max(accuracy, 15 m) of the anchor"| PINNED["Position pinned to the anchor"]
+    STILL -->|"yes, no anchor or farther away"| ANCHOR["Fix passes and becomes the new anchor"]
+```
+
+What each consumer does with the result:
+
+```mermaid
+flowchart LR
+    subgraph Walk["Walk logging"]
+        WF["FixFilter at 12 m/s"] --> WV["Vehicle check on accepted fixes: Doppler speed, else implied speed"]
+        WF --> WT["3 s tick: rejected fix counts as rejected"]
+        WT --> WG{"Accuracy within 25 m?"}
+        WG -->|yes| WS["Reading saved with the filtered position"]
+        WG -->|no| WR["Counted as rejected"]
+    end
+    subgraph Marker["Live map marker, display only"]
+        MD["Doppler spike check"] --> MF["FixFilter at 70 m/s"]
+        MF --> MS["PositionSmoother: Kalman filter"]
+        MS --> MM["Marker, with an accuracy ring above 20 m"]
+    end
+```
+
+- **Speed gate:** a fix is rejected when `distance - accuracy1 - accuracy2 > maxSpeed * dt` from the last accepted fix. A rejected fix never becomes the reference, so a spike and the return from it are both judged against the last good fix. Recovery after 3 agreeing rejections, or after a 30 s gap, keeps a stale reference from rejecting every later fix.
+- **Stationary filter:** while the motion service reports the device as still, jitter inside the anchor radius is pinned to the anchor. Until the motion service reports, the device counts as moving.
+- **Marker only:** the Doppler check rejects a fix that implies more than twice its Doppler speed (and more than 12 m/s), at most 3 times in a row. The smoother never changes stored readings.
+
+### 7.7 Quick pin flow
+`PinController` (`features/spots/presentation/pin_controller.dart`) drives the Quick pin screen; `SpotDetailScreen` shows and edits a saved spot.
+
+```mermaid
+flowchart TD
+    Open["Pin key on the map"] --> Mic["Microphone started unless already running"]
+    Mic --> Live["Live NOW and LEQ readouts"]
+    Live --> Opt["Optional: tag pill, notes, photo (camera permission asked on first use)"]
+    Opt --> Save["SAVE SPOT"]
+    Save --> Level{"LEQ available?"}
+    Level -->|no| E1["Error shown, nothing stored"]
+    Level -->|yes| Fix["Request one GPS fix"]
+    Fix --> Gate{"Fix received and accuracy within 25 m?"}
+    Gate -->|no| E1
+    Gate -->|yes| Store["Store spot: title from the tag or Pinned spot, tag, notes, position, LEQ, photo path"]
+    Store --> Back["Spot saved message, back to the map"]
+    Back --> Marker["Spot marker on the map"]
+    Marker -->|tap| Detail["Spot detail: photo, tag, time, notes, AVG NOISE"]
+    Detail --> Edit["EDIT: title, tag, notes"]
+    Detail --> Delete["DELETE after confirmation: spot row, waypoints, photo and scan files"]
+    Detail -->|"spot has a scan"| View3d["VIEW 3D opens the viewer"]
+```
+
+- A photo taken but not saved with a spot is deleted when the screen closes.
+- The pin stores the LEQ (4 s window) as the spot's average level; no audio is kept.
+
+### 7.8 Storage and export pipeline
+The Storage screen combines `storage_usage.dart`, `storage_actions.dart` and `data_export.dart` in `features/storage/data/`.
+
+```mermaid
+flowchart TD
+    Open["Storage screen"] --> Usage["calculateStorageUsage: per-spot scan and photo files, database file with its -wal, -shm and -journal files, tile cache folder"]
+    Usage --> Show["Total against the storage threshold, one row per category, list of scans"]
+    Show --> One["Delete one scan: remove its .glb file, clear the spot's glb path"]
+    Show --> Bulk{"Bulk delete, refused while a walk is recording"}
+    Bulk -->|"DELETE WALKS"| DW["Transaction: delete sound_readings and walk_sessions"]
+    Bulk -->|"DELETE SCANS"| DS["Transaction: delete waypoints and clear glb paths, then delete .glb files"]
+    Bulk -->|"DELETE ALL"| DA["Transaction: delete all rows, then empty the scans, photos and tile cache folders"]
+    DW --> Compact["VACUUM, then PRAGMA wal_checkpoint(TRUNCATE)"]
+    DS --> Compact
+    DA --> Compact
+    Compact --> Usage
+    Show --> Dialog["EXPORT DATA: include photos and 3D scans, only data matching the map filters"]
+    Dialog --> Filter{"Only matching data?"}
+    Filter -->|yes| Select["Select matching readings, walks with a matching reading, matching spots and their waypoints"]
+    Filter -->|no| Everything["All rows"]
+    Select --> Read["Read the tables"]
+    Everything --> Read
+    Read --> Iso["Separate isolate: one CSV per table, README.txt, optional photos and scans folders, zip"]
+    Iso --> Share["Android share sheet"]
+    Share --> Cleanup["Temporary zip deleted"]
+```
+
+- Settings (shared preferences) are never deleted. `VACUUM` runs after the delete transaction commits, and the `TRUNCATE` checkpoint moves the compacted pages from the write-ahead log into the main file, so the freed space shows up in the usage figures.
+- CSV columns come from the drift table metadata, so new columns are exported without changes. Timestamps are written as ISO-8601 UTC. Missing media files are skipped and listed in `README.txt`, which also describes an active filter.
+- An export with no rows, or no rows matching the filter, writes no zip and shows a message. The export gives up after a timeout.
 
 ## 8. Cross-Cutting Concerns
 - **Theme:** all colors, gradients, blur and glow values come from `core/theme` tokens mapped from AESTHETIC.md. No hard-coded colors in feature code. Text must keep a 7:1 contrast ratio on its background. Every screen uses `AeroTopBar` instead of `AppBar`, and either the map or `AeroBackground` as its backdrop.

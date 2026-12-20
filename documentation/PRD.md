@@ -26,6 +26,35 @@ Unlike standard map apps that only show static venues, Acoustic Spot Finder comb
 3. **3D Spot Bubble Scan:** User taps **"Scan Spot"** to record a 30–60 second walkthrough of a localized area, generating a lightweight `.glb` 3D mesh/point cloud embedded with spatial sound markers.
 4. **Explore & Filter:** User browses their personal OpenStreetMap heatmap filtered by noise threshold ($\text{dB}$), time of day, or tag, and opens saved 3D Spot Bubbles to inspect the environment.
 
+### User Journey
+How the primary flows connect in the app. The map is the home screen; every flow starts from it and returns to it.
+
+```mermaid
+flowchart TD
+    Launch(["Open the app"]) --> Perm{"Microphone and location granted?"}
+    Perm -->|"no, first launch"| Onb["Permission onboarding: grant microphone and location"]
+    Onb --> Map
+    Perm -->|yes| Map["Map: personal heatmap and spot markers"]
+    Map --> Walk["Start a walk: notification permission asked once, optional"]
+    Walk --> Log["Readings logged every few seconds, live notification shown"]
+    Log --> PauseQ{"Pause?"}
+    PauseQ -->|"PAUSE, vehicle speed or low battery"| Paused["Paused: session stays open, nothing saved"]
+    Paused -->|"RESUME or conditions clear"| Log
+    PauseQ -->|STOP| Stopped["Walk closed with distance and average dB"]
+    Stopped --> Map
+    Map --> Pin["Pin a spot: live level, tag, notes, optional photo"]
+    Pin -->|"saved with a GPS fix within 25 m"| Map
+    Map --> Filter["Filter the map: max dB, time of day, dates, months, weekdays or weekends, tags"]
+    Filter --> Map
+    Map --> Spot["Tap a spot marker"] --> Detail["Spot detail: photo, notes, average level, edit or delete"]
+    Detail -->|"spot has a scan"| Viewer["3D viewer with sound waypoints"]
+    Map --> ScanQ{"ARCore supported?"}
+    ScanQ -->|yes| Scan["Record a 30 to 60 s Spot Bubble scan"] --> Map
+    ScanQ -->|no| Pin
+    Map --> Storage["Manage data: see usage, delete, export CSV and zip"]
+    Map --> Settings["Settings: calibration, visualizer, storage threshold, map colors"]
+```
+
 ---
 
 ## 3. Functional Requirements
