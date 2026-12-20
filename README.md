@@ -18,6 +18,50 @@ ASF is an offline-first Android app for finding and revisiting places by how the
 - **Storage management.** See how much space scans, photos, walk data and the tile cache use, delete individual scans or whole categories of data, and export it as CSV files in a zip (optionally limited to the current map filters).
 - **Settings.** Storage warning threshold, microphone calibration, visualizer mode, map colors and the open-source licenses.
 
+## How it works
+
+Sound and location are processed on the device. Only the numeric results reach the database, and every screen reads from there.
+
+```mermaid
+flowchart LR
+    MIC["Microphone PCM frames, memory only"] --> DBW["dB per frame plus calibration, rolling Leq, min, max"]
+    GPS["GPS fixes"] --> FF["Fix filter: speed gate, stationary anchor"]
+    DBW --> WALK["Walk logging every 3 s: accuracy gate, pauses"]
+    FF --> WALK
+    DBW --> PIN["Quick pin: tag, notes, photo"]
+    GPS -->|"one fix, accuracy gate"| PIN
+    DBW --> SCAN["Optional ARCore scan: .glb file and dB waypoints"]
+    WALK --> SQL[("SQLite database and app files")]
+    PIN --> SQL
+    SCAN --> SQL
+    OSM["OpenStreetMap tiles, cached"] --> MAP
+    SQL --> MAP["Map: heatmap, dots, spot markers, filters"]
+    MAP --> DETAIL["Spot detail"]
+    DETAIL --> VIEW["3D viewer, bundled three.js"]
+    SQL --> STORE["Storage: usage, delete, CSV and zip export"]
+```
+
+Screens, starting from the map:
+
+```mermaid
+flowchart TD
+    Launch(["Launch"]) --> Perm{"Microphone and location granted?"}
+    Perm -->|no| Onb["Permission onboarding"] --> Map
+    Perm -->|yes| Map["Map Radar (home)"]
+    Map --> Filters["Filters sheet"]
+    Map --> Walk["Walk receiver"]
+    Map --> Pin["Quick pin"]
+    Map --> Scan["3D scan"]
+    Map --> Storage["Storage"]
+    Map --> Settings["Settings"]
+    Map -->|"tap a spot marker"| Detail["Spot detail"]
+    Detail -->|"spot has a scan"| Viewer["3D viewer"]
+    Scan -->|"no ARCore"| Pin
+    Notif["Live walk notification"] -->|"tap"| Walk
+```
+
+The detailed flows (walk logging, GPS filtering, quick pins, scans, storage and export, the live notification) are in [documentation/ARCHITECTURE.md, section 7](documentation/ARCHITECTURE.md#7-key-flows).
+
 ## Privacy and offline use
 
 - All data is stored locally in an on-device SQLite database and app files.
